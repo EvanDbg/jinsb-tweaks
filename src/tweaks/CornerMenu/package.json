@@ -1,14 +1,20 @@
 {
   "id": "com.evan.cornermenu",
   "name": "CornerMenu",
-  "version": "0.5",
+  "version": "0.6",
   "author": "Evan",
-  "description": "Liquid-glass corner arc menu (0.5: fix setShadowPath crash & screen-edge layout clipping) with animations, haptics, and multiple custom apps.",
+  "description": "Liquid-glass corner arc menu (0.6: instant in-process app launch & corner exit button) with animations, haptics, and multiple custom apps.",
   "section": "Tweaks",
   "prefs": [
     {
       "kind": "note",
-      "title": "从右边缘靠下往左滑展开弧形菜单，拖到按钮松手触发。自定义App支持填 Bundle ID（可加 =名称，如 com.tencent.xin=微信，也可用逗号填多个）。"
+      "title": "从右边缘靠下往左滑展开弧形菜单，拖到按钮松手触发；在起始位置的「退出」按钮激活后松手即可退出。自定义App支持填 Bundle ID（可加 =名称，或用逗号填多个）。"
+    },
+    {
+      "key": "showExitBtn",
+      "title": "启动位置显示退出按钮",
+      "kind": "switch",
+      "default": true
     },
     {
       "key": "glassStyle",
@@ -157,9 +163,9 @@
     },
     {
       "key": "btn_cancel",
-      "title": "显示：取消",
+      "title": "弧上显示：取消",
       "kind": "switch",
-      "default": true
+      "default": false
     }
   ]
 }

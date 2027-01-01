@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.5",
+   "version": "0.6",
    "author": "Evan",
-   "description": "Liquid-glass corner arc menu (0.5: fix setShadowPath crash & screen-edge layout clipping) with animations, haptics, and multiple custom apps.",
+   "description": "Liquid-glass corner arc menu (0.6: instant in-process app launch & corner exit button) with animations, haptics, and multiple custom apps.",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.5.json",
-   "sha256": "edebd50039ed05658ad5610e828648d36c8439363e3f1ef41727211c5128506a"
+   "file": "packages/com.evan.cornermenu-0.6.json",
+   "sha256": "3a2561a14defcf572e751c105ca7fcae8099742acdecce481d73890449f5d33f"
   }
  ]
 }
