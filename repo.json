@@ -11,6 +11,16 @@
    "section": "Diagnostics",
    "file": "packages/com.evan.arcprobe-1.1.json",
    "sha256": "3aceaafda23c38bfab5c2bfa42a934405f3cdf3b3c3c5a3d262398315c547e3e"
+  },
+  {
+   "id": "com.evan.arctest",
+   "name": "ArcTest",
+   "version": "0.1",
+   "author": "Evan",
+   "description": "JS feasibility test: create a window, register a system edge-pan gesture, receive its callback via a hook. Swipe from the left edge; switch off to remove.",
+   "section": "Diagnostics",
+   "file": "packages/com.evan.arctest-0.1.json",
+   "sha256": "132fa4976aeffa8a9b3015c9c333fe684411b295a62c08ad79d2ad662ee1f6d9"
   }
  ]
 }
