@@ -15,12 +15,12 @@
   {
    "id": "com.evan.arctest",
    "name": "ArcTest",
-   "version": "0.1",
+   "version": "0.2",
    "author": "Evan",
-   "description": "JS feasibility test: create a window, register a system edge-pan gesture, receive its callback via a hook. Swipe from the left edge; switch off to remove.",
+   "description": "JS feasibility test 0.2: find the system-gesture registration chain (display identity -> SBSystemGestureManager). Swipe from the left edge; switch off to remove.",
    "section": "Diagnostics",
-   "file": "packages/com.evan.arctest-0.1.json",
-   "sha256": "132fa4976aeffa8a9b3015c9c333fe684411b295a62c08ad79d2ad662ee1f6d9"
+   "file": "packages/com.evan.arctest-0.2.json",
+   "sha256": "63fc76328316942dc24c0158d955f830e3b4792ce2e6f9f19d917ba5ed9d2771"
   }
  ]
 }
