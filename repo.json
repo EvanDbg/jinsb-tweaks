@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.6",
+   "version": "0.7",
    "author": "Evan",
-   "description": "Liquid-glass corner arc menu (0.6: instant in-process app launch & corner exit button) with animations, haptics, and multiple custom apps.",
+   "description": "Liquid-glass corner arc menu (0.7: concentric quarter-circle centered exactly on the corner exit button) with animations, haptics, and multiple custom apps.",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.6.json",
-   "sha256": "3a2561a14defcf572e751c105ca7fcae8099742acdecce481d73890449f5d33f"
+   "file": "packages/com.evan.cornermenu-0.7.json",
+   "sha256": "897189ec59cb174a0c2d79a616e70e32a3823b2e2370d16e2d7cc552cf875cca"
   }
  ]
 }

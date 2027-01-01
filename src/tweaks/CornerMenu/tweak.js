@@ -1,10 +1,9 @@
-// CornerMenu 0.6 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Improvements in 0.6:
-//   - Instant app launching via SpringBoard's in-process
-//     launchApplicationWithIdentifier:suspended: (eliminates lsd XPC stall)
-//   - Dedicated Liquid Glass Exit button at the gesture start position:
-//     activates under/near finger (or when dragged back) and exits cleanly on release
-//   - Smarter prevapp selection skipping the current frontmost app
+// CornerMenu 0.7 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Improvements in 0.7:
+//   - Exit button sits at the exact geometric center (arcCX, arcCY) of the
+//     90° -> 0° concentric quarter-circle arc(s) for perfect radial symmetry
+//   - Open/collapse animations and selected pop radiate directly from/to (arcCX, arcCY)
+//   - Hit-testing uses exact polar coordinates relative to (arcCX, arcCY)
 
 const ACTIONS = [
   { id: "home",       symbol: "house.fill",           name: "Home" },
@@ -31,7 +30,8 @@ let target = null, recognizer = null, win = null, mgr = null;
 let highlighted = -1, flashOn = false;
 let animGen = 0;        // generation counter to guard delayed hide timers
 let ringSplitDist = 0;  // radial threshold between inner & outer ring (0 = single ring)
-let minRingR = 290;     // innermost arc radius (used to keep exit button clear of arc)
+let arcCX = 392;        // exact geometric center X of both exit button & arc(s)
+let arcCY = 896;        // exact geometric center Y of both exit button & arc(s)
 let loggedGlass = false, loggedAnim = false;
 
 // Retained UIColor palette (prevents temporary UIColor autorelease before CGColor use)
@@ -516,7 +516,7 @@ function applyButtonVisual(item, selected, anySelected, animate) {
   }
 }
 
-// ---------- Arc Slot Geometry, Exit Anchor & Hit Testing ----------
+// ---------- Arc Slot Geometry (Concentric Around Exit Center) & Hit Testing ----------
 function screenPads(S) {
   return {
     right:  Math.ceil(S * 0.66 + 12),
@@ -524,48 +524,52 @@ function screenPads(S) {
   };
 }
 
-function ringAngles(rr, padRight, padBottom) {
-  const safeR = Math.max(rr, Math.max(padRight, padBottom) + 12);
-  let aStart = Math.acos(Math.min(0.85, padRight / safeR));
-  let aEnd   = Math.asin(Math.min(0.85, padBottom / safeR));
-  if (aStart - aEnd < 0.25) {
-    const mid = Math.PI / 4;
-    aStart = mid + 0.125;
-    aEnd   = mid - 0.125;
-  }
-  return { aStart, aEnd };
+function exitHitRadius() {
+  return Math.max(btnSize() * 0.96, 52);
 }
 
 function computeSlots() {
   const W = device.width, H = device.height;
   const n = btnItems.length, S = btnSize(), R = radius();
+  const pads = screenPads(S);
+
+  // Exact geometric center of the quarter-circle arc(s) & the exit button
+  arcCX = W - pads.right;
+  arcCY = H - pads.bottom;
+
+  if (exitItem) {
+    exitItem.baseX = arcCX;
+    exitItem.baseY = arcCY;
+  }
   if (!n) return;
 
-  const pads = screenPads(S);
-  const rOuter = Math.max(R, pads.bottom + 60);
-  const outerBounds = ringAngles(rOuter, pads.right, pads.bottom);
-  const outerArcLen = rOuter * (outerBounds.aStart - outerBounds.aEnd);
-  const maxOnOuter  = Math.max(5, Math.floor(outerArcLen / (S * 1.02)) + 1);
+  // Clamp outer radius so even the 0° (leftmost) & 90° (topmost) buttons stay 100% on-screen
+  const maxSafeR = Math.max(120, Math.min(arcCX - pads.right, arcCY - pads.bottom));
+  const minSafeR = Math.max(S * 1.65, 92);
+  const rOuter = Math.min(Math.max(R, minSafeR), maxSafeR);
+
+  // Full symmetrical 90° quarter-circle around (arcCX, arcCY)
+  const outerArcLen = rOuter * (Math.PI / 2);
+  const maxOnOuter  = Math.max(5, Math.floor(outerArcLen / (S * 1.05)) + 1);
 
   const useDual = (layoutMode() !== "强制单弧") && (n > maxOnOuter);
   const outerCount = useDual ? Math.min(maxOnOuter, n - 2) : n;
   const innerCount = n - outerCount;
-  const rInner = Math.max(pads.bottom + 44, rOuter - Math.max(S * 1.42, 76));
+  const rInner = Math.max(minSafeR, rOuter - Math.max(S * 1.44, 78));
   ringSplitDist = useDual ? (rOuter + rInner) / 2 : 0;
-  minRingR = useDual ? rInner : rOuter;
 
   function placeRing(startIdx, count, rr, ringId) {
-    const { aStart, aEnd } = ringAngles(rr, pads.right, pads.bottom);
     for (let k = 0; k < count; k++) {
+      // Exact 90° (straight above exit center) to 0° (straight left of exit center)
       const ang = count === 1
-        ? (aStart + aEnd) / 2
-        : aStart - (aStart - aEnd) * (k / (count - 1));
+        ? Math.PI / 4
+        : (Math.PI / 2) * (1 - k / (count - 1));
       const item = btnItems[startIdx + k];
       item.ring  = ringId;
       item.ringR = rr;
       item.ang   = ang;
-      item.baseX = Math.min(W - pads.right, Math.max(pads.right, W - rr * Math.cos(ang)));
-      item.baseY = Math.min(H - pads.bottom, Math.max(pads.bottom, H - rr * Math.sin(ang)));
+      item.baseX = arcCX - rr * Math.cos(ang);
+      item.baseY = arcCY - rr * Math.sin(ang);
     }
   }
 
@@ -573,48 +577,20 @@ function computeSlots() {
   if (useDual && innerCount > 0) placeRing(outerCount, innerCount, rInner, 1);
 }
 
-function placeExitAnchor(startLoc) {
-  if (!exitItem) return;
-  const W = device.width, H = device.height, S = btnSize();
-  const pads = screenPads(S);
-  // Default clean bottom-right hub inside screen margins
-  const hubX = W - pads.right;
-  const hubY = H - pads.bottom;
-
-  let ex = hubX, ey = hubY;
-  if (Array.isArray(startLoc) && startLoc.length >= 2 && isFinite(startLoc[0]) && isFinite(startLoc[1])) {
-    ex = Math.min(hubX, Math.max(pads.right, startLoc[0]));
-    ey = Math.min(hubY, Math.max(pads.bottom, startLoc[1]));
-    // Keep exit button inside the inner clear zone of the arc
-    const maxExitDist = Math.max(78, minRingR - Math.max(S * 1.45, 78));
-    const edx = W - ex, edy = H - ey;
-    const edist = Math.hypot(edx, edy);
-    if (edist > maxExitDist && edist > 1) {
-      const k = maxExitDist / edist;
-      ex = Math.min(hubX, Math.max(pads.right, W - edx * k));
-      ey = Math.min(hubY, Math.max(pads.bottom, H - edy * k));
-    }
-    // Guarantee no overlap with any arc button
-    const minSep = S * 1.18;
-    for (let i = 0; i < btnItems.length; i++) {
-      if (Math.hypot(ex - btnItems[i].baseX, ey - btnItems[i].baseY) < minSep) {
-        ex = hubX; ey = hubY;
-        break;
-      }
-    }
+function hitTest(locX, locY) {
+  const hitR = exitHitRadius();
+  const rawDist = Math.hypot(locX - arcCX, locY - arcCY);
+  // On the exit center or tucked behind it in the bottom-right corner strip -> Exit
+  if (rawDist <= hitR || (locX >= arcCX - 10 && locY >= arcCY - 10)) {
+    return exitItem ? EXIT_IDX : -1;
   }
-  exitItem.baseX = ex;
-  exitItem.baseY = ey;
-}
 
-function hitTest(locX, locY, dx, dy, dist) {
-  if (exitItem) {
-    const exitHitR = Math.max(btnSize() * 0.92, 50);
-    if (Math.hypot(locX - exitItem.baseX, locY - exitItem.baseY) <= exitHitR) {
-      return EXIT_IDX;
-    }
+  const dx = Math.max(arcCX - locX, 0);
+  const dy = Math.max(arcCY - locY, 0);
+  const dist = Math.hypot(dx, dy);
+  if (dist <= Math.max(DEADZONE, hitR * 0.9) || !btnItems.length) {
+    return exitItem ? EXIT_IDX : -1;
   }
-  if (dist <= DEADZONE || !btnItems.length) return exitItem ? EXIT_IDX : -1;
 
   const fingerAng = Math.atan2(dy, dx);
   const wantRing = (ringSplitDist > 0 && dist < ringSplitDist) ? 1 : 0;
@@ -759,46 +735,34 @@ function buildButtons() {
   }
 
   computeSlots();
-  placeExitAnchor(null);
   log("[CornerMenu] buttons(" + buttons.length + ")=" + buttons.map(b => b.id).join(",") +
       (ringSplitDist > 0 ? " [dual-ring]" : " [single-ring]") +
-      (exitItem ? " +exit" : ""));
+      (exitItem ? " +exit@(" + arcCX + "," + arcCY + ")" : ""));
 }
 
 // ---------- Menu Transitions ----------
-function openMenu(isPreview, startLoc) {
+function openMenu(isPreview) {
   if (!win || !btnItems.length) return;
   animGen++;
-  highlighted = -1;
   computeSlots();
-  placeExitAnchor(isPreview ? null : startLoc);
   win.setHidden_(false);
 
-  const W = device.width, H = device.height;
   const n = btnItems.length;
   const animated = animStyle() !== "关闭";
 
-  // Check if finger starts on the exit button so it activates immediately on began
-  let initialExitActive = false;
-  if (!isPreview && exitItem && Array.isArray(startLoc) && startLoc.length >= 2) {
-    const exitHitR = Math.max(btnSize() * 0.92, 50);
-    if (Math.hypot(startLoc[0] - exitItem.baseX, startLoc[1] - exitItem.baseY) <= exitHitR) {
-      initialExitActive = true;
-      highlighted = EXIT_IDX;
-    }
-  }
+  // Start with exit button active during real swipe so immediate release always exits
+  const initialExitActive = !isPreview && !!exitItem;
+  highlighted = initialExitActive ? EXIT_IDX : -1;
 
   for (let i = 0; i < n; i++) {
     const item = btnItems[i];
     applyButtonVisual(item, false, initialExitActive, false);
 
     if (animated) {
-      const startR = 28;
-      const sx = W - startR * Math.cos(item.ang);
-      const sy = H - startR * Math.sin(item.ang);
-      item.cx = sx; item.cy = sy; item.scale = 0.36; item.alpha = 0.0;
-      item.container.setCenter_([sx, sy]);
-      item.container.setTransform_([0.36, 0, 0, 0.36, 0, 0]);
+      // Launch every arc button radially out from the exact arc/exit center
+      item.cx = arcCX; item.cy = arcCY; item.scale = 0.34; item.alpha = 0.0;
+      item.container.setCenter_([arcCX, arcCY]);
+      item.container.setTransform_([0.34, 0, 0, 0.34, 0, 0]);
       item.container.setAlpha_(0.0);
 
       const frac = n > 1 ? i / (n - 1) : 0;
@@ -820,14 +784,14 @@ function openMenu(isPreview, startLoc) {
     const targetScale = initialExitActive ? 1.18 : 0.96;
     const targetAlpha = initialExitActive ? 1.0 : 0.92;
     if (animated) {
-      exitItem.cx = exitItem.baseX;
-      exitItem.cy = exitItem.baseY;
+      exitItem.cx = arcCX;
+      exitItem.cy = arcCY;
       exitItem.scale = 0.36;
       exitItem.alpha = 0.0;
-      exitItem.container.setCenter_([exitItem.baseX, exitItem.baseY]);
+      exitItem.container.setCenter_([arcCX, arcCY]);
       exitItem.container.setTransform_([0.36, 0, 0, 0.36, 0, 0]);
       exitItem.container.setAlpha_(0.0);
-      setItemMotion(exitItem, exitItem.baseX, exitItem.baseY, targetScale, targetAlpha, {
+      setItemMotion(exitItem, arcCX, arcCY, targetScale, targetAlpha, {
         fromExact: true,
         mass: 0.72,
         stiffness: 420,
@@ -836,7 +800,7 @@ function openMenu(isPreview, startLoc) {
         alphaDuration: 0.14,
       });
     } else {
-      setItemMotion(exitItem, exitItem.baseX, exitItem.baseY, targetScale, targetAlpha, { immediate: true });
+      setItemMotion(exitItem, arcCX, arcCY, targetScale, targetAlpha, { immediate: true });
     }
   }
 
@@ -856,8 +820,6 @@ function updateHighlight(newIdx, silent) {
 
   if (!silent && newIdx !== -1 && newIdx !== prevIdx) hapticSelect();
 
-  const W = device.width, H = device.height;
-  const pads = screenPads(btnSize());
   const anyArcSel = newIdx >= 0;
   const exitSel   = newIdx === EXIT_IDX;
   const anySel    = anyArcSel || exitSel;
@@ -866,8 +828,8 @@ function updateHighlight(newIdx, silent) {
     const item = btnItems[i];
     const isSel = (i === newIdx);
     const popDist = isSel ? 14 : 0;
-    const toX = Math.min(W - pads.right, Math.max(pads.right, item.baseX - popDist * Math.cos(item.ang)));
-    const toY = Math.min(H - pads.bottom, Math.max(pads.bottom, item.baseY - popDist * Math.sin(item.ang)));
+    const toX = item.baseX - popDist * Math.cos(item.ang);
+    const toY = item.baseY - popDist * Math.sin(item.ang);
     const toScale = isSel ? 1.26 : (anyArcSel ? 0.94 : 1.0);
     const toAlpha = isSel ? 1.0 : (anyArcSel ? 0.74 : 0.96);
 
@@ -885,7 +847,7 @@ function updateHighlight(newIdx, silent) {
     applyButtonVisual(exitItem, exitSel, anySel, true);
     const exScale = exitSel ? 1.22 : (anyArcSel ? 0.88 : 0.96);
     const exAlpha = exitSel ? 1.0 : (anyArcSel ? 0.72 : 0.92);
-    setItemMotion(exitItem, exitItem.baseX, exitItem.baseY, exScale, exAlpha, {
+    setItemMotion(exitItem, arcCX, arcCY, exScale, exAlpha, {
       mass: 0.74,
       stiffness: 440,
       damping: 24,
@@ -906,7 +868,6 @@ function closeMenu(triggeredIdx) {
     return;
   }
 
-  const W = device.width, H = device.height;
   for (let i = 0; i < btnItems.length; i++) {
     const item = btnItems[i];
     if (i === triggeredIdx) {
@@ -919,10 +880,8 @@ function closeMenu(triggeredIdx) {
         timing: "easeOut",
       });
     } else {
-      const endR = 24;
-      const toX = W - endR * Math.cos(item.ang);
-      const toY = H - endR * Math.sin(item.ang);
-      setItemMotion(item, toX, toY, 0.36, 0.0, {
+      // Collapse radially back into the exact arc/exit center
+      setItemMotion(item, arcCX, arcCY, 0.34, 0.0, {
         spring: false,
         duration: 0.18,
         alphaDuration: 0.15,
@@ -932,7 +891,7 @@ function closeMenu(triggeredIdx) {
   }
 
   if (exitItem) {
-    setItemMotion(exitItem, exitItem.baseX, exitItem.baseY, 0.36, 0.0, {
+    setItemMotion(exitItem, arcCX, arcCY, 0.36, 0.0, {
       spring: false,
       duration: 0.16,
       alphaDuration: 0.14,
@@ -950,17 +909,14 @@ function onGesture() {
   if (!recognizer || !win) return;
   const state = recognizer.state();
   const loc = recognizer.locationInView_(null);
-  const dx = Math.max(device.width - loc[0], 0);
-  const dy = Math.max(device.height - loc[1], 0);
-  const dist = Math.hypot(dx, dy);
 
   if (state === 1) {
     hapticPrepare();
     hapticOpen();
-    openMenu(false, loc);
+    openMenu(false);
     log("[CornerMenu] began loc=" + JSON.stringify(loc));
   } else if (state === 2) {
-    const idx = hitTest(loc[0], loc[1], dx, dy, dist);
+    const idx = hitTest(loc[0], loc[1]);
     updateHighlight(idx, false);
   } else if (state === 3) {
     const pick = highlighted;
@@ -969,12 +925,12 @@ function onGesture() {
       log("[CornerMenu] exited via exit button");
       return;
     }
-    const valid = pick >= 0 && dist > DEADZONE && buttons[pick];
+    const valid = pick >= 0 && buttons[pick];
     const isRealAction = valid && buttons[pick].id !== "cancel";
     if (isRealAction) hapticConfirm();
     closeMenu(isRealAction ? pick : -1);
     if (valid) runAction(buttons[pick].id);
-    else log("[CornerMenu] cancelled dist=" + Math.round(dist));
+    else log("[CornerMenu] cancelled");
   } else if (state === 4 || state === 5) {
     closeMenu(-1);
   }
@@ -1018,7 +974,7 @@ function setup() {
   isEnabled = true;
   loggedGlass = false;
   loggedAnim = false;
-  log("[CornerMenu] ==== setup 0.6 ====");
+  log("[CornerMenu] ==== setup 0.7 ====");
 
   target = step("target", () => cls("UIViewController").alloc().init());
   recognizer = step("recognizer", () =>
@@ -1053,8 +1009,8 @@ function setup() {
 
   initHaptics();
   buildButtons();
-  openMenu(true, null);
-  log("[CornerMenu] ==== ready 0.6: swipe in from RIGHT edge, bottom corner ====");
+  openMenu(true);
+  log("[CornerMenu] ==== ready 0.7: swipe in from RIGHT edge, bottom corner ====");
 }
 
 function teardown() {
@@ -1072,6 +1028,6 @@ onPrefs(() => {
   if (win) {
     loggedGlass = false;
     buildButtons();
-    openMenu(true, null);
+    openMenu(true);
   }
 });
