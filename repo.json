@@ -5,12 +5,12 @@
   {
    "id": "com.evan.arcprobe",
    "name": "ArcProbe",
-   "version": "1.0",
+   "version": "1.1",
    "author": "Evan",
-   "description": "Read-only: checks which SpringBoard classes/methods for a corner shortcut menu exist on this iOS. Results in the log.",
+   "description": "Read-only round 2: switcher successor, Siri, app launch/icon, gesture registration on this iOS. Results in the log.",
    "section": "Diagnostics",
-   "file": "packages/com.evan.arcprobe-1.0.json",
-   "sha256": "9a269a9388338bb6b9c992226e66c12e3d654bd717fd37f4b4d81301d69cb79a"
+   "file": "packages/com.evan.arcprobe-1.1.json",
+   "sha256": "3aceaafda23c38bfab5c2bfa42a934405f3cdf3b3c3c5a3d262398315c547e3e"
   }
  ]
 }
