@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.7",
+   "version": "0.8",
    "author": "Evan",
-   "description": "Liquid-glass corner arc menu (0.7: concentric quarter-circle centered exactly on the corner exit button) with animations, haptics, and multiple custom apps.",
+   "description": "Liquid-glass corner arc menu (0.8: bottom-right/lower-right trigger zone + fix CC crash, ringer, home, NC, prevapp).",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.7.json",
-   "sha256": "897189ec59cb174a0c2d79a616e70e32a3823b2e2370d16e2d7cc552cf875cca"
+   "file": "packages/com.evan.cornermenu-0.8.json",
+   "sha256": "64bad55dfcdda838cbe5970c1014175e66d754464f06c26566d9b786a3d04b0b"
   }
  ]
 }

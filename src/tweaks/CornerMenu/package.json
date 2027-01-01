@@ -1,14 +1,21 @@
 {
   "id": "com.evan.cornermenu",
   "name": "CornerMenu",
-  "version": "0.7",
+  "version": "0.8",
   "author": "Evan",
-  "description": "Liquid-glass corner arc menu (0.7: concentric quarter-circle centered exactly on the corner exit button) with animations, haptics, and multiple custom apps.",
+  "description": "Liquid-glass corner arc menu (0.8: bottom-right/lower-right trigger zone + fix CC crash, ringer, home, NC, prevapp).",
   "section": "Tweaks",
   "prefs": [
     {
       "kind": "note",
       "title": "从右边缘靠下往左滑展开弧形菜单，拖到按钮松手触发；在起始位置的「退出」按钮激活后松手即可退出。自定义App支持填 Bundle ID（可加 =名称，或用逗号填多个）。"
+    },
+    {
+      "key": "triggerPos",
+      "title": "触发位置",
+      "kind": "choice",
+      "options": ["右下角", "下方右侧", "右侧全边"],
+      "default": "右下角"
     },
     {
       "key": "showExitBtn",
@@ -64,12 +71,12 @@
     },
     {
       "key": "region",
-      "title": "触发区大小",
+      "title": "触发区范围",
       "kind": "slider",
-      "min": 80,
-      "max": 400,
-      "step": 5,
-      "default": 220
+      "min": 90,
+      "max": 360,
+      "step": 10,
+      "default": 200
     },
     {
       "key": "customApp",

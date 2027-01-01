@@ -1,9 +1,12 @@
-// CornerMenu 0.7 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Improvements in 0.7:
-//   - Exit button sits at the exact geometric center (arcCX, arcCY) of the
-//     90° -> 0° concentric quarter-circle arc(s) for perfect radial symmetry
-//   - Open/collapse animations and selected pop radiate directly from/to (arcCX, arcCY)
-//   - Hit-testing uses exact polar coordinates relative to (arcCX, arcCY)
+// CornerMenu 0.8 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Improvements in 0.8:
+//   - Configurable trigger zone: "右下角" (bottom-right L-corner), "下方右侧" (lower right edge),
+//     or "右侧全边" (full right edge), filtered BEFORE recognition via gestureRecognizerShouldBegin:
+//   - Fix edge strip depth (_setEdgeRegionSize_(30)) instead of 220pt half-screen bleed
+//   - Fix Control Center crash (remove alloc().init(); resolve live instance from activeDisplayWindowScene)
+//   - Fix Ringer/Silent & Flashlight using verified iOS 27 APIs
+//   - Fix Home, Notification Center, and PrevApp (async post-gesture dispatch + NSOrderedSet/recentAppLayouts support)
+//   - Lightweight read-only [Probe] log on setup for iOS 27.0.1 action API diagnostics
 
 const ACTIONS = [
   { id: "home",       symbol: "house.fill",           name: "Home" },
@@ -21,12 +24,14 @@ const ACTIONS = [
 const CUSTOM_APP_KEYS = ["customApp", "customApp2", "customApp3", "customApp4", "customApp5"];
 const DEADZONE = 52;
 const EXIT_IDX = -2;
+const EDGE_STRIP_DEPTH = 30;
 
 let isEnabled = false;
 let buttons = [];       // active arc button definitions
 let btnItems = [];      // rendered arc button wrappers & state
-let exitItem = null;    // dedicated corner/start-position exit button
+let exitItem = null;    // dedicated corner exit button at exact arc center
 let target = null, recognizer = null, win = null, mgr = null;
+let usesCustomBridge = false;
 let highlighted = -1, flashOn = false;
 let animGen = 0;        // generation counter to guard delayed hide timers
 let ringSplitDist = 0;  // radial threshold between inner & outer ring (0 = single ring)
@@ -77,7 +82,8 @@ function initColors() {
 // ---------- Preferences ----------
 function btnSize()     { return Number(pref("btnSize")) || 54; }
 function radius()      { return Number(pref("radius")) || 290; }
-function regionSize()  { return Number(pref("region")) || 220; }
+function regionSize()  { return Number(pref("region")) || 200; }
+function triggerPos()  { return pref("triggerPos") || "右下角"; }
 function glassStyle()  { return pref("glassStyle") || "标准液态玻璃"; }
 function animStyle()   { return pref("animStyle") || "弹簧"; }
 function layoutMode()  { return pref("layoutMode") || "自动双弧"; }
@@ -88,6 +94,126 @@ function hapticLevel() {
   if (v === "轻柔") return 1;
   if (v === "强劲") return 3;
   return 2;
+}
+
+// ---------- Trigger Zone Filtering ----------
+function edgesForTriggerPos() {
+  // UIRectEdge: top=1, left=2, bottom=4, right=8
+  return triggerPos() === "右下角" ? (8 | 4) : 8;
+}
+
+function isPointInTriggerZone(loc) {
+  if (!Array.isArray(loc) || loc.length < 2) return true;
+  const x = loc[0], y = loc[1];
+  const W = device.width, H = device.height;
+  const pos = triggerPos();
+  const span = Math.max(90, Math.min(regionSize(), 360));
+
+  if (pos === "右侧全边") {
+    return x >= W - 80;
+  }
+  if (pos === "下方右侧") {
+    return x >= W - 80 && y >= H - span;
+  }
+  // Default: "右下角" — right edge bottom segment OR bottom edge right segment (never hits mid Home Bar)
+  const cornerSpan = Math.min(span, Math.round(W * 0.44));
+  const onRightBottom = (x >= W - 70) && (y >= H - span);
+  const onBottomRight = (y >= H - 70) && (x >= W - cornerSpan);
+  return onRightBottom || onBottomRight;
+}
+
+function gestureStartPoint(g) {
+  const loc = g.locationInView_(null);
+  if (!Array.isArray(loc) || loc.length < 2) return loc;
+  try {
+    const tr = g.translationInView_(null);
+    if (Array.isArray(tr) && tr.length >= 2 && isFinite(tr[0]) && isFinite(tr[1])) {
+      return [loc[0] - tr[0], loc[1] - tr[1]];
+    }
+  } catch (e) {}
+  return loc;
+}
+
+function shouldBeginGesture(g) {
+  try {
+    if (!isEnabled || !recognizer) return false;
+    const startPt = gestureStartPoint(g);
+    const ok = isPointInTriggerZone(startPt) === true;
+    if (!ok) return false;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// ---------- SpringBoard Scene & Collection Helpers ----------
+function activeScene() {
+  try {
+    const m = sb().windowSceneManager();
+    if (m && m.respondsToSelector_("activeDisplayWindowScene")) {
+      const s = m.activeDisplayWindowScene();
+      if (s) return s;
+    }
+  } catch (e) {}
+  try {
+    const existing = views("UIWindow");
+    if (existing && existing.length) {
+      const s = existing[0].windowScene();
+      if (s) return s;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function toJSArray(col) {
+  if (!col) return [];
+  if (Array.isArray(col)) return col;
+  try {
+    if (col.respondsToSelector_("array")) {
+      const a = col.array();
+      if (Array.isArray(a)) return a;
+    }
+  } catch (e) {}
+  try {
+    if (col.respondsToSelector_("allObjects")) {
+      const a = col.allObjects();
+      if (Array.isArray(a)) return a;
+    }
+  } catch (e) {}
+  try {
+    if (col.respondsToSelector_("count") && col.respondsToSelector_("objectAtIndex:")) {
+      const n = Number(col.count());
+      const out = [];
+      for (let i = 0; i < n; i++) out.push(col.objectAtIndex_(i));
+      return out;
+    }
+  } catch (e) {}
+  return [];
+}
+
+function bundleIDFromAppLayout(layout) {
+  if (!layout) return null;
+  try {
+    if (layout.respondsToSelector_("allItems")) {
+      const items = toJSArray(layout.allItems());
+      for (const it of items) {
+        if (it && it.respondsToSelector_("bundleIdentifier")) {
+          const bid = it.bundleIdentifier();
+          if (bid) return String(bid);
+        }
+      }
+    }
+  } catch (e) {}
+  try {
+    if (layout.respondsToSelector_("centerItem")) {
+      const it = layout.centerItem();
+      if (it && it.respondsToSelector_("bundleIdentifier")) {
+        const bid = it.bundleIdentifier();
+        if (bid) return String(bid);
+      }
+    }
+  } catch (e) {}
+  return null;
 }
 
 // ---------- Haptics ----------
@@ -241,11 +367,10 @@ function enabledButtons() {
   return list.length ? list : ACTIONS.slice(0, ACTIONS.length - 1);
 }
 
-// ---------- Fast App Launch & Actions ----------
+// ---------- Actions (iOS 27 Safe Implementations) ----------
 function launchApp(bundleId) {
   if (!bundleId) return;
   const app = sb();
-  // 1) Primary: SpringBoard in-process direct launcher (instant, zero lsd XPC stall)
   try {
     if (app && app.respondsToSelector_("launchApplicationWithIdentifier:suspended:")) {
       const ok = app.launchApplicationWithIdentifier_suspended_(bundleId, false);
@@ -255,7 +380,6 @@ function launchApp(bundleId) {
   } catch (e) {
     log("[CornerMenu] launch direct err: " + e);
   }
-  // 2) Secondary: async non-blocking FrontBoardServices open
   try {
     const FBS = cls("FBSOpenApplicationService");
     if (FBS && FBS.respondsToSelector_("serviceWithDefaultShellEndpoint")) {
@@ -269,72 +393,268 @@ function launchApp(bundleId) {
   } catch (e) {
     log("[CornerMenu] launch FBS err: " + e);
   }
-  // 3) Final fallback: LaunchServices workspace
   log("[CornerMenu] launch LS fallback " + bundleId);
   cls("LSApplicationWorkspace").defaultWorkspace()
     .openApplicationWithBundleID_(bundleId);
 }
 
-function runAction(id) {
-  log("[CornerMenu] action " + id);
-  if (id.startsWith("app:")) {
-    const bundleId = id.slice(4);
-    // Run on next tick so the edge-pan gesture finishes teardown before app transition
-    after(0.01, () => step("launch " + bundleId, () => launchApp(bundleId)));
+function goHome() {
+  const app = sb();
+  // 1) SBUIController home press (works on Face ID iPhones inside apps)
+  try {
+    const UIC = cls("SBUIController");
+    if (UIC) {
+      const ui = (UIC.respondsToSelector_("sharedInstanceIfExists") ? UIC.sharedInstanceIfExists() : null)
+        || (UIC.respondsToSelector_("sharedInstance") ? UIC.sharedInstance() : null);
+      if (ui) {
+        if (ui.respondsToSelector_("handleHomeButtonSinglePressUp")) {
+          const ok = ui.handleHomeButtonSinglePressUp();
+          log("[CornerMenu] home via SBUIController.handleHomeButtonSinglePressUp -> " + ok);
+          if (ok) return;
+        }
+        if (ui.respondsToSelector_("clickedMenuButton")) {
+          const ok = ui.clickedMenuButton();
+          log("[CornerMenu] home via SBUIController.clickedMenuButton -> " + ok);
+          if (ok) return;
+        }
+      }
+    }
+  } catch (e) {
+    log("[CornerMenu] home SBUIController err: " + e);
+  }
+  // 2) Active scene switcher / home controller if exposed
+  try {
+    const sc = activeScene();
+    if (sc && sc.respondsToSelector_("switcherController")) {
+      const sw = sc.switcherController();
+      if (sw && sw.respondsToSelector_("dismissSwitcherNoninteractively")) {
+        sw.dismissSwitcherNoninteractively();
+      }
+    }
+  } catch (e) {}
+  // 3) SpringBoard simulateHomeButtonPress (run post-gesture)
+  if (app && app.respondsToSelector_("_simulateHomeButtonPress")) {
+    app._simulateHomeButtonPress();
+    log("[CornerMenu] home via _simulateHomeButtonPress");
+  }
+}
+
+function openControlCenter() {
+  // NEVER call SBControlCenterController.alloc().init() — it crashes SpringBoard!
+  let cc = null, via = "";
+  const sc = activeScene();
+  if (!cc && sc && sc.respondsToSelector_("controlCenterController")) {
+    try { cc = sc.controlCenterController(); if (cc) via = "scene.controlCenterController"; } catch (e) {}
+  }
+  const app = sb();
+  if (!cc && app && app.respondsToSelector_("controlCenterController")) {
+    try { cc = app.controlCenterController(); if (cc) via = "sb.controlCenterController"; } catch (e) {}
+  }
+  const CC = cls("SBControlCenterController");
+  if (!cc && CC) {
+    if (CC.respondsToSelector_("sharedInstanceIfExists")) {
+      try { cc = CC.sharedInstanceIfExists(); if (cc) via = "CC.sharedInstanceIfExists"; } catch (e) {}
+    }
+    if (!cc && CC.respondsToSelector_("sharedInstance")) {
+      try { cc = CC.sharedInstance(); if (cc) via = "CC.sharedInstance"; } catch (e) {}
+    }
+  }
+  if (!cc) {
+    log("[CornerMenu] cc live instance not found (skipped safely, no crash)");
     return;
   }
-  step("action " + id, () => {
-    switch (id) {
-      case "home": sb()._simulateHomeButtonPress(); break;
-      case "lock": sb()._simulateLockButtonPress(); break;
-      case "screenshot": sb().takeScreenshot(); break;
-      case "siri": sb()._toggleSiriWithSourceIfPossible_(0); break;
-      case "nc":
-        cls("SBCoverSheetPresentationManager").sharedInstance()
-          .setCoverSheetPresented_animated_withCompletion_(true, true, null);
-        break;
-      case "flashlight": {
-        const fc = cls("SBUIFlashlightController").sharedInstance();
-        flashOn = !flashOn;
-        if (flashOn) fc.turnFlashlightOnForReason_("CornerMenu");
-        else fc.turnFlashlightOffForReason_("CornerMenu");
-        break;
-      }
-      case "playpause":
-        cls("SBMediaController").sharedInstance().togglePlayPauseForEventSource_(0);
-        break;
-      case "ringer": {
-        const muted = sb().ringerSwitchState();
-        log("[CornerMenu] ringerSwitchState=" + muted);
-        sb().ringerControl().setRingerMuted_(!muted);
-        break;
-      }
-      case "prevapp": {
-        const ids = cls("SBApplicationController").sharedInstance().recentlyUsedBundleIDs();
-        const list = (Array.isArray(ids) ? ids : []).filter(x => x && x !== "com.apple.springboard");
-        let front = null;
-        try {
-          const fApp = sb()._accessibilityFrontMostApplication();
-          if (fApp) front = String(fApp.bundleIdentifier() || "");
-        } catch (e) {}
-        let pick = list[0];
-        if (front && list.length > 1 && list[0] === front) pick = list[1];
-        log("[CornerMenu] prevapp front=" + front + " pick=" + pick);
-        if (pick) after(0.01, () => step("launch " + pick, () => launchApp(pick)));
-        break;
-      }
-      case "cc": {
-        const cc = cls("SBControlCenterController").alloc().init();
-        cc.presentAnimated_(true);
-        break;
-      }
-      case "cancel": break;
+  log("[CornerMenu] cc found via " + via);
+  try {
+    let visible = false;
+    if (cc.respondsToSelector_("isVisible")) visible = !!cc.isVisible();
+    if (visible && cc.respondsToSelector_("dismissAnimated:")) {
+      cc.dismissAnimated_(true);
+      return;
     }
+    if (cc.respondsToSelector_("presentAnimated:")) {
+      cc.presentAnimated_(true);
+      return;
+    }
+    if (cc.respondsToSelector_("presentAnimated:completion:")) {
+      cc.presentAnimated_completion_(true, null);
+      return;
+    }
+    log("[CornerMenu] cc no present selector on " + via);
+  } catch (e) {
+    log("[CornerMenu] cc present err: " + e);
+  }
+}
+
+function openNotificationCenter() {
+  let pm = null, via = "";
+  const sc = activeScene();
+  if (!pm && sc && sc.respondsToSelector_("coverSheetPresentationManager")) {
+    try { pm = sc.coverSheetPresentationManager(); if (pm) via = "scene.coverSheetPresentationManager"; } catch (e) {}
+  }
+  const PM = cls("SBCoverSheetPresentationManager");
+  if (!pm && PM && PM.respondsToSelector_("sharedInstance")) {
+    try { pm = PM.sharedInstance(); if (pm) via = "PM.sharedInstance"; } catch (e) {}
+  }
+  if (!pm) {
+    log("[CornerMenu] nc manager not found");
+    return;
+  }
+  let presented = false;
+  try { if (pm.respondsToSelector_("isPresented")) presented = !!pm.isPresented(); } catch (e) {}
+  log("[CornerMenu] nc via=" + via + " isPresented=" + presented);
+  if (pm.respondsToSelector_("setCoverSheetPresented:animated:withCompletion:")) {
+    pm.setCoverSheetPresented_animated_withCompletion_(!presented, true, null);
+  } else if (pm.respondsToSelector_("setCoverSheetPresented:animated:")) {
+    pm.setCoverSheetPresented_animated_(!presented, true);
+  } else {
+    log("[CornerMenu] nc no setCoverSheetPresented selector");
+  }
+}
+
+function toggleRinger() {
+  const r = sb().ringerControl();
+  if (!r) { log("[CornerMenu] ringerControl nil"); return; }
+  let muted = false;
+  if (r.respondsToSelector_("_accessibilityIsRingerMuted")) {
+    muted = !!r._accessibilityIsRingerMuted();
+  } else if (r.respondsToSelector_("isRingerMuted")) {
+    muted = !!r.isRingerMuted();
+  } else if (sb().respondsToSelector_("ringerSwitchState")) {
+    muted = !sb().ringerSwitchState();
+  }
+  log("[CornerMenu] ringer muted=" + muted + " -> " + !muted);
+  if (r.respondsToSelector_("setRingerMuted:withFeedback:reason:clientType:")) {
+    r.setRingerMuted_withFeedback_reason_clientType_(!muted, true, "CornerMenu", 0);
+  } else if (r.respondsToSelector_("setRingerMuted:")) {
+    r.setRingerMuted_(!muted);
+  }
+}
+
+function toggleFlashlight() {
+  const fc = cls("SBUIFlashlightController").sharedInstance();
+  if (!fc) return;
+  if (fc.respondsToSelector_("level") && fc.respondsToSelector_("setLevel:")) {
+    const lv = Number(fc.level()) || 0;
+    fc.setLevel_(lv ? 0 : 4);
+    log("[CornerMenu] flashlight level " + lv + " -> " + (lv ? 0 : 4));
+    return;
+  }
+  flashOn = !flashOn;
+  if (flashOn) fc.turnFlashlightOnForReason_("CornerMenu");
+  else fc.turnFlashlightOffForReason_("CornerMenu");
+}
+
+function collectRecentBundleIDs() {
+  const out = [];
+  const seen = {};
+  const pushId = (bid) => {
+    if (!bid) return;
+    const s = String(bid);
+    if (!s || s === "com.apple.springboard" || seen[s]) return;
+    seen[s] = true;
+    out.push(s);
+  };
+
+  // 1) Switcher recentAppLayouts (exact MRU order used by iOS switcher)
+  try {
+    const sc = activeScene();
+    const sw = (sc && sc.respondsToSelector_("switcherController")) ? sc.switcherController() : null;
+    if (sw) {
+      const layouts = sw.respondsToSelector_("recentAppLayouts")
+        ? toJSArray(sw.recentAppLayouts())
+        : (sw.respondsToSelector_("appLayouts") ? toJSArray(sw.appLayouts()) : []);
+      for (const lay of layouts) pushId(bundleIDFromAppLayout(lay));
+    }
+  } catch (e) {}
+
+  // 2) SBApplicationController recentlyUsedBundleIDs (convert NSOrderedSet / NSSet / NSArray)
+  try {
+    const ac = cls("SBApplicationController").sharedInstance();
+    if (ac && ac.respondsToSelector_("recentlyUsedBundleIDs")) {
+      const raw = ac.recentlyUsedBundleIDs();
+      for (const bid of toJSArray(raw)) pushId(bid);
+    }
+  } catch (e) {}
+
+  return out;
+}
+
+function switchPreviousApp() {
+  const list = collectRecentBundleIDs();
+  let front = null;
+  try {
+    const fApp = sb()._accessibilityFrontMostApplication();
+    if (fApp && fApp.respondsToSelector_("bundleIdentifier")) {
+      front = String(fApp.bundleIdentifier() || "");
+    }
+  } catch (e) {}
+  let pick = list[0] || null;
+  if (front) {
+    const alt = list.find(x => x !== front);
+    if (alt) pick = alt;
+  }
+  log("[CornerMenu] prevapp front=" + front + " list=" + JSON.stringify(list.slice(0, 5)) + " pick=" + pick);
+  if (pick) launchApp(pick);
+}
+
+function runAction(id) {
+  log("[CornerMenu] action " + id);
+  if (id === "cancel") return;
+  // Dispatch after 20ms so the edge-pan gesture finishes cleanly before any SpringBoard transition
+  after(0.02, () => {
+    step("action " + id, () => {
+      if (id.startsWith("app:")) { launchApp(id.slice(4)); return; }
+      switch (id) {
+        case "home": goHome(); break;
+        case "lock": sb()._simulateLockButtonPress(); break;
+        case "screenshot": sb().takeScreenshot(); break;
+        case "siri": sb()._toggleSiriWithSourceIfPossible_(0); break;
+        case "cc": openControlCenter(); break;
+        case "nc": openNotificationCenter(); break;
+        case "flashlight": toggleFlashlight(); break;
+        case "playpause":
+          cls("SBMediaController").sharedInstance().togglePlayPauseForEventSource_(0);
+          break;
+        case "ringer": toggleRinger(); break;
+        case "prevapp": switchPreviousApp(); break;
+      }
+    });
   });
 }
 
+// ---------- Lightweight Read-Only Action API Diagnostic ----------
+function methodKeywords(objOrCls, words) {
+  try {
+    const desc = String(objOrCls._shortMethodDescription());
+    const hits = [];
+    for (const w of desc.split(/[^A-Za-z0-9_:]+/)) {
+      if (w.length < 4) continue;
+      const lw = w.toLowerCase();
+      if (words.some(k => lw.includes(k)) && hits.indexOf(w) === -1) hits.push(w);
+    }
+    return hits.slice(0, 20).join(" ");
+  } catch (e) { return ""; }
+}
+
+function probeActionAPIs() {
+  try {
+    const sc = activeScene();
+    if (sc) {
+      log("[CornerMenu] [Probe] scene=" + String(sc).slice(0, 60) + " hits=" +
+          methodKeywords(sc, ["controlcenter", "coversheet", "switcher", "homescreen"]));
+    }
+    const UIC = cls("SBUIController");
+    if (UIC) log("[CornerMenu] [Probe] SBUIController hits=" + methodKeywords(UIC, ["home", "menu"]));
+    const CC = cls("SBControlCenterController");
+    if (CC) log("[CornerMenu] [Probe] SBControlCenterController hits=" + methodKeywords(CC, ["shared", "present", "dismiss", "toggle"]));
+    const PM = cls("SBCoverSheetPresentationManager");
+    if (PM) log("[CornerMenu] [Probe] SBCoverSheetPresentationManager hits=" + methodKeywords(PM, ["present", "coversheet"]));
+    const recents = collectRecentBundleIDs();
+    log("[CornerMenu] [Probe] recents(" + recents.length + ")=" + JSON.stringify(recents.slice(0, 4)));
+  } catch (e) {}
+}
+
 // ---------- Liquid Glass Effects ----------
-// variant: "normal" | "selected" | "exitSelected"
 function makeGlassEffect(variant) {
   const C = initColors();
   const style = glassStyle();
@@ -533,7 +853,6 @@ function computeSlots() {
   const n = btnItems.length, S = btnSize(), R = radius();
   const pads = screenPads(S);
 
-  // Exact geometric center of the quarter-circle arc(s) & the exit button
   arcCX = W - pads.right;
   arcCY = H - pads.bottom;
 
@@ -543,12 +862,10 @@ function computeSlots() {
   }
   if (!n) return;
 
-  // Clamp outer radius so even the 0° (leftmost) & 90° (topmost) buttons stay 100% on-screen
   const maxSafeR = Math.max(120, Math.min(arcCX - pads.right, arcCY - pads.bottom));
   const minSafeR = Math.max(S * 1.65, 92);
   const rOuter = Math.min(Math.max(R, minSafeR), maxSafeR);
 
-  // Full symmetrical 90° quarter-circle around (arcCX, arcCY)
   const outerArcLen = rOuter * (Math.PI / 2);
   const maxOnOuter  = Math.max(5, Math.floor(outerArcLen / (S * 1.05)) + 1);
 
@@ -560,7 +877,6 @@ function computeSlots() {
 
   function placeRing(startIdx, count, rr, ringId) {
     for (let k = 0; k < count; k++) {
-      // Exact 90° (straight above exit center) to 0° (straight left of exit center)
       const ang = count === 1
         ? Math.PI / 4
         : (Math.PI / 2) * (1 - k / (count - 1));
@@ -580,7 +896,6 @@ function computeSlots() {
 function hitTest(locX, locY) {
   const hitR = exitHitRadius();
   const rawDist = Math.hypot(locX - arcCX, locY - arcCY);
-  // On the exit center or tucked behind it in the bottom-right corner strip -> Exit
   if (rawDist <= hitR || (locX >= arcCX - 10 && locY >= arcCY - 10)) {
     return exitItem ? EXIT_IDX : -1;
   }
@@ -604,7 +919,7 @@ function hitTest(locX, locY) {
   return bestIdx;
 }
 
-// ---------- Build Button Helper ----------
+// ---------- Build Buttons ----------
 function createButtonItem(def, S, capsuleCfg, fxNormal, fxSelected, isExit) {
   const C = initColors();
   const W = device.width, H = device.height;
@@ -750,7 +1065,6 @@ function openMenu(isPreview) {
   const n = btnItems.length;
   const animated = animStyle() !== "关闭";
 
-  // Start with exit button active during real swipe so immediate release always exits
   const initialExitActive = !isPreview && !!exitItem;
   highlighted = initialExitActive ? EXIT_IDX : -1;
 
@@ -759,7 +1073,6 @@ function openMenu(isPreview) {
     applyButtonVisual(item, false, initialExitActive, false);
 
     if (animated) {
-      // Launch every arc button radially out from the exact arc/exit center
       item.cx = arcCX; item.cy = arcCY; item.scale = 0.34; item.alpha = 0.0;
       item.container.setCenter_([arcCX, arcCY]);
       item.container.setTransform_([0.34, 0, 0, 0.34, 0, 0]);
@@ -880,7 +1193,6 @@ function closeMenu(triggeredIdx) {
         timing: "easeOut",
       });
     } else {
-      // Collapse radially back into the exact arc/exit center
       setItemMotion(item, arcCX, arcCY, 0.34, 0.0, {
         spring: false,
         duration: 0.18,
@@ -911,10 +1223,15 @@ function onGesture() {
   const loc = recognizer.locationInView_(null);
 
   if (state === 1) {
+    // Fallback zone filter if running without custom delegate class
+    if (!usesCustomBridge && !isPointInTriggerZone(gestureStartPoint(recognizer))) {
+      try { recognizer.setEnabled_(false); recognizer.setEnabled_(true); } catch (e) {}
+      return;
+    }
     hapticPrepare();
     hapticOpen();
     openMenu(false);
-    log("[CornerMenu] began loc=" + JSON.stringify(loc));
+    log("[CornerMenu] began pos=" + triggerPos() + " loc=" + JSON.stringify(loc));
   } else if (state === 2) {
     const idx = hitTest(loc[0], loc[1]);
     updateHighlight(idx, false);
@@ -937,6 +1254,7 @@ function onGesture() {
 }
 
 hook("UIViewController", "viewWillAppear:", (self, orig, animated) => {
+  if (usesCustomBridge) return orig(animated);
   let mine = false;
   try { mine = target !== null && self.isEqual_(target); } catch (e) {}
   if (mine) { onGesture(); return; }
@@ -944,10 +1262,21 @@ hook("UIViewController", "viewWillAppear:", (self, orig, animated) => {
 });
 
 // ---------- Lifecycle ----------
+function configureRecognizerEdges() {
+  if (!recognizer) return;
+  const edges = edgesForTriggerPos();
+  step("edges=" + edges + " (" + triggerPos() + ")", () => { recognizer.setEdges_(edges); });
+  step("edge strip depth", () => { recognizer._setEdgeRegionSize_(EDGE_STRIP_DEPTH); });
+  if (recognizer.respondsToSelector_("_setBottomEdgeRegionSize:")) {
+    try { recognizer._setBottomEdgeRegionSize_(EDGE_STRIP_DEPTH); } catch (e) {}
+  }
+}
+
 function cleanupPrevious() {
   animGen++;
   if (recognizer) {
     try { recognizer.setEnabled_(false); } catch (e) {}
+    try { recognizer.setDelegate_(null); } catch (e) {}
     if (mgr) { try { mgr.removeGestureRecognizer_(recognizer); } catch (e) {} }
     recognizer = null;
   }
@@ -965,6 +1294,7 @@ function cleanupPrevious() {
   }
   target = null;
   mgr = null;
+  usesCustomBridge = false;
   highlighted = -1;
 }
 
@@ -974,15 +1304,38 @@ function setup() {
   isEnabled = true;
   loggedGlass = false;
   loggedAnim = false;
-  log("[CornerMenu] ==== setup 0.7 ====");
+  log("[CornerMenu] ==== setup 0.8 ====");
 
-  target = step("target", () => cls("UIViewController").alloc().init());
+  // Prefer resident newClass delegate so gestureRecognizerShouldBegin: filters BEFORE recognition
+  let actionSel = "viewWillAppear:";
+  if (typeof newClass === "function") {
+    try {
+      const Bridge = newClass("CornerMenuGestureBridge", "NSObject", {
+        "cm_gesture:": ["v24@0:8@16", () => { onGesture(); }],
+        "gestureRecognizerShouldBegin:": ["B24@0:8@16", (self, orig, g) => shouldBeginGesture(g)],
+      });
+      if (Bridge) {
+        target = Bridge.alloc().init();
+        actionSel = "cm_gesture:";
+        usesCustomBridge = true;
+        log("[CornerMenu] OK custom delegate bridge");
+      }
+    } catch (e) {
+      log("[CornerMenu] custom bridge fallback: " + e);
+    }
+  }
+  if (!target) {
+    target = step("target", () => cls("UIViewController").alloc().init());
+  }
+
   recognizer = step("recognizer", () =>
     cls("SBScreenEdgePanGestureRecognizer").alloc()
-      .initWithTarget_action_(target, "viewWillAppear:"));
+      .initWithTarget_action_(target, actionSel));
   if (!recognizer) return;
-  step("edges right", () => { recognizer.setEdges_(8); });
-  step("edge region", () => { recognizer._setEdgeRegionSize_(regionSize()); });
+  if (usesCustomBridge) {
+    step("setDelegate", () => { recognizer.setDelegate_(target); });
+  }
+  configureRecognizerEdges();
   step("name", () => { recognizer.setName_("CornerMenu"); });
 
   const identity = step("display identity", () =>
@@ -999,18 +1352,16 @@ function setup() {
     win.setWindowLevel_(2000);
     win.setUserInteractionEnabled_(false);
     win.setBackgroundColor_(initColors().clear);
-    const existing = views("UIWindow");
-    if (existing && existing.length) {
-      const scene = existing[0].windowScene();
-      if (scene) win.setWindowScene_(scene);
-    }
+    const sc = activeScene();
+    if (sc) win.setWindowScene_(sc);
     win.setRootViewController_(cls("UIViewController").alloc().init());
   });
 
   initHaptics();
   buildButtons();
+  probeActionAPIs();
   openMenu(true);
-  log("[CornerMenu] ==== ready 0.7: swipe in from RIGHT edge, bottom corner ====");
+  log("[CornerMenu] ==== ready 0.8: trigger=" + triggerPos() + " range=" + regionSize() + " ====");
 }
 
 function teardown() {
@@ -1023,8 +1374,7 @@ setup();
 onSwitch(on => { if (on) setup(); else teardown(); });
 onPrefs(() => {
   if (!isEnabled) return;
-  if (recognizer) step("region pref", () =>
-    recognizer._setEdgeRegionSize_(regionSize()));
+  configureRecognizerEdges();
   if (win) {
     loggedGlass = false;
     buildButtons();
