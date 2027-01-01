@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.2",
+   "version": "0.3",
    "author": "Evan",
-   "description": "Swipe in from the right edge near the bottom corner to open an arc menu; drag to a button and release to run it. Switch off to remove the gesture.",
+   "description": "Swipe in from the right edge near the bottom corner to open a liquid-glass arc menu; drag to a button and release. Buttons configurable in settings.",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.2.json",
-   "sha256": "cee99307e8107fb0986c5c0b75096f60a97a9747a138a32599c30ad5444f7182"
+   "file": "packages/com.evan.cornermenu-0.3.json",
+   "sha256": "50483213d5d7a08a3a25d7f0f885d03fc7d7d543826f9015dfa1a3bcb6818bf5"
   }
  ]
 }

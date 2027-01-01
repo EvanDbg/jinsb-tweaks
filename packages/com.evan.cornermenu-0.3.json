@@ -1,0 +1,114 @@
+{
+ "id": "com.evan.cornermenu",
+ "name": "CornerMenu",
+ "version": "0.3",
+ "author": "Evan",
+ "description": "Swipe in from the right edge near the bottom corner to open a liquid-glass arc menu; drag to a button and release. Buttons configurable in settings.",
+ "section": "Tweaks",
+ "prefs": [
+  {
+   "kind": "note",
+   "title": "从右边缘靠下往左滑，拖到按钮松手触发。下面每个开关控制一个按钮是否显示。"
+  },
+  {
+   "key": "radius",
+   "title": "弧半径",
+   "kind": "slider",
+   "min": 160,
+   "max": 380,
+   "step": 5,
+   "default": 290
+  },
+  {
+   "key": "btnSize",
+   "title": "按钮大小",
+   "kind": "slider",
+   "min": 44,
+   "max": 72,
+   "step": 2,
+   "default": 54
+  },
+  {
+   "key": "region",
+   "title": "触发区大小",
+   "kind": "slider",
+   "min": 80,
+   "max": 400,
+   "step": 5,
+   "default": 220
+  },
+  {
+   "key": "customApp",
+   "title": "自定义App的Bundle ID（留空不用）",
+   "kind": "text",
+   "default": ""
+  },
+  {
+   "key": "btn_home",
+   "title": "显示：Home",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_lock",
+   "title": "显示：锁屏",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_cc",
+   "title": "显示：控制中心",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_nc",
+   "title": "显示：通知",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_screenshot",
+   "title": "显示：截图",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_flashlight",
+   "title": "显示：手电",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_playpause",
+   "title": "显示：播放/暂停",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_prevapp",
+   "title": "显示：上个App",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_siri",
+   "title": "显示：Siri",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_ringer",
+   "title": "显示：静音",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "btn_cancel",
+   "title": "显示：取消",
+   "kind": "switch",
+   "default": true
+  }
+ ],
+ "script": "// CornerMenu 0.3 - Arc-like corner arc menu, pure JS in SpringBoard.\n// Swipe in from the RIGHT edge near the bottom corner; drag to a glass\n// button and release to run it. Buttons are configurable in settings.\n\nconst ACTIONS = [\n  { id: \"home\",       symbol: \"house.fill\",            name: \"Home\" },\n  { id: \"lock\",       symbol: \"lock.fill\",             name: \"锁屏\" },\n  { id: \"cc\",         symbol: \"switch.2\",              name: \"控制中心\" },\n  { id: \"nc\",         symbol: \"bell.fill\",             name: \"通知\" },\n  { id: \"screenshot\", symbol: \"camera.fill\",           name: \"截图\" },\n  { id: \"flashlight\", symbol: \"flashlight.on.fill\",    name: \"手电\" },\n  { id: \"playpause\",  symbol: \"playpause.fill\",        name: \"播放\" },\n  { id: \"prevapp\",    symbol: \"arrow.uturn.backward\",  name: \"上个App\" },\n  { id: \"siri\",       symbol: \"waveform\",              name: \"Siri\" },\n  { id: \"ringer\",     symbol: \"bell.slash.fill\",       name: \"静音\" },\n  { id: \"cancel\",     symbol: \"xmark\",                 name: \"取消\" },\n];\nlet buttons = [];        // enabled subset, in order\nlet target = null, recognizer = null, win = null, mgr = null;\nlet btnViews = [], highlighted = -1, flashOn = false;\n\nfunction sb() { return cls(\"UIApplication\").sharedApplication(); }\nfunction step(name, fn) {\n  try { const r = fn(); log(\"[CornerMenu] OK \" + name); return r; }\n  catch (e) { log(\"[CornerMenu] FAIL \" + name + \": \" + e); return null; }\n}\nfunction btnSize() { return pref(\"btnSize\") || 54; }\nfunction radius() { return pref(\"radius\") || 290; }\n\nfunction enabledButtons() {\n  const list = ACTIONS.filter(a => pref(\"btn_\" + a.id) !== false);\n  const appId = (pref(\"customApp\") || \"\").trim();\n  if (appId) list.splice(Math.max(list.length - 1, 0), 0,\n    { id: \"app:\" + appId, symbol: null, name: \"App\", bundle: appId });\n  return list.length ? list : ACTIONS.slice();\n}\n\nfunction runAction(id) {\n  log(\"[CornerMenu] action \" + id);\n  step(\"action \" + id, () => {\n    if (id.startsWith(\"app:\")) {\n      cls(\"LSApplicationWorkspace\").defaultWorkspace()\n        .openApplicationWithBundleID_(id.slice(4));\n      return;\n    }\n    switch (id) {\n      case \"home\": sb()._simulateHomeButtonPress(); break;\n      case \"lock\": sb()._simulateLockButtonPress(); break;\n      case \"screenshot\": sb().takeScreenshot(); break;\n      case \"siri\": sb()._toggleSiriWithSourceIfPossible_(0); break;\n      case \"nc\":\n        cls(\"SBCoverSheetPresentationManager\").sharedInstance()\n          .setCoverSheetPresented_animated_withCompletion_(true, true, null);\n        break;\n      case \"flashlight\": {\n        const fc = cls(\"SBUIFlashlightController\").sharedInstance();\n        flashOn = !flashOn;\n        if (flashOn) fc.turnFlashlightOnForReason_(\"CornerMenu\");\n        else fc.turnFlashlightOffForReason_(\"CornerMenu\");\n        break;\n      }\n      case \"playpause\":\n        cls(\"SBMediaController\").sharedInstance().togglePlayPauseForEventSource_(0);\n        break;\n      case \"ringer\": {\n        const muted = sb().ringerSwitchState();\n        log(\"[CornerMenu] ringerSwitchState=\" + muted);\n        sb().ringerControl().setRingerMuted_(!muted);\n        break;\n      }\n      case \"prevapp\": {\n        const ids = cls(\"SBApplicationController\").sharedInstance().recentlyUsedBundleIDs();\n        const list = Array.isArray(ids) ? ids : [];\n        const pick = list.find(x => x && x !== \"com.apple.springboard\");\n        log(\"[CornerMenu] prevapp=\" + pick);\n        if (pick) cls(\"LSApplicationWorkspace\").defaultWorkspace()\n          .openApplicationWithBundleID_(pick);\n        break;\n      }\n      case \"cc\": {\n        const cc = cls(\"SBControlCenterController\").alloc().init();\n        cc.presentAnimated_(true);\n        break;\n      }\n      case \"cancel\": break;\n    }\n  });\n}\n\nfunction glassEffect() {\n  // Real Liquid Glass on iOS 26+; fall back to ultra-thin material blur.\n  const GE = cls(\"UIGlassEffect\");\n  if (GE) {\n    try {\n      const e = GE.effectWithStyle_(0);       // regular\n      try { e.setIsInteractive_(true); } catch (err) {}\n      log(\"[CornerMenu] UIGlassEffect in use\");\n      return e;\n    } catch (err) { log(\"[CornerMenu] UIGlassEffect failed: \" + err); }\n  }\n  return cls(\"UIBlurEffect\").effectWithStyle_(15);  // systemUltraThinMaterial\n}\n\nfunction buildButtons() {\n  for (const v of btnViews) step(\"remove old button\", () => v.removeFromSuperview());\n  buttons = enabledButtons();\n  const S = btnSize();\n  btnViews = buttons.map(b => {\n    const fx = cls(\"UIVisualEffectView\").alloc().initWithEffect_(glassEffect());\n    fx.setFrame_([0, 0, S, S]);\n    fx.layer().setCornerRadius_(S / 2);\n    fx.setClipsToBounds_(true);\n    fx.layer().setBorderWidth_(1);\n    fx.layer().setBorderColor_(\n      cls(\"UIColor\").colorWithRed_green_blue_alpha_(1, 1, 1, 0.55).CGColor());\n    const content = fx.contentView();\n\n    const icon = cls(\"UIImageView\").alloc().initWithFrame_([S * 0.24, S * 0.14, S * 0.52, S * 0.44]);\n    icon.setContentMode_(1);  // aspectFit\n    let img = null;\n    if (b.bundle) {\n      img = step(\"app icon \" + b.bundle, () =>\n        cls(\"UIImage\")._applicationIconImageForBundleIdentifier_format_scale_(b.bundle, 0, device.scale));\n    } else {\n      img = cls(\"UIImage\").systemImageNamed_(b.symbol);\n    }\n    if (img) icon.setImage_(img);\n    icon.setTintColor_(cls(\"UIColor\").whiteColor());\n    content.addSubview_(icon);\n\n    const label = cls(\"UILabel\").alloc().initWithFrame_([0, S * 0.62, S, S * 0.3]);\n    label.setText_(b.name);\n    label.setTextAlignment_(1);\n    label.setFont_(cls(\"UIFont\").systemFontOfSize_(Math.max(9, S * 0.19)));\n    label.setTextColor_(cls(\"UIColor\").whiteColor());\n    content.addSubview_(label);\n\n    win.addSubview_(fx);\n    return fx;\n  });\n  layout(radius());\n  log(\"[CornerMenu] buttons=\" + buttons.map(b => b.id).join(\",\"));\n}\n\nfunction layout(r) {\n  const W = device.width, H = device.height, n = buttons.length, S = btnSize();\n  for (let i = 0; i < n; i++) {\n    const ang = n === 1 ? Math.PI / 4 : (Math.PI / 2) * (1 - i / (n - 1));\n    const x = W - r * Math.cos(ang), y = H - r * Math.sin(ang);\n    btnViews[i].setFrame_([x - S / 2, y - S / 2, S, S]);\n    btnViews[i].setAlpha_(i === highlighted ? 1.0 : 0.88);\n    const s = i === highlighted ? 1.22 : 1.0;\n    btnViews[i].setTransform_([s, 0, 0, s, 0, 0]);\n  }\n}\n\nfunction onGesture() {\n  if (!recognizer || !win) return;\n  const state = recognizer.state();\n  const loc = recognizer.locationInView_(null);\n  const dx = Math.max(device.width - loc[0], 0);\n  const dy = Math.max(device.height - loc[1], 0);\n  const dist = Math.hypot(dx, dy);\n\n  if (state === 1) {\n    highlighted = -1;\n    win.setHidden_(false);\n    layout(radius());\n    log(\"[CornerMenu] began loc=\" + JSON.stringify(loc));\n  } else if (state === 2) {\n    if (dist > 50) {\n      const frac = 1 - Math.atan2(dy, dx) / (Math.PI / 2);\n      highlighted = Math.round(frac * (buttons.length - 1));\n    } else highlighted = -1;\n    layout(radius());\n  } else if (state === 3) {\n    const pick = highlighted;\n    win.setHidden_(true);\n    highlighted = -1;\n    if (pick >= 0 && dist > 50) runAction(buttons[pick].id);\n    else log(\"[CornerMenu] cancelled dist=\" + Math.round(dist));\n  } else if (state === 4 || state === 5) {\n    win.setHidden_(true);\n    highlighted = -1;\n  }\n}\n\nhook(\"UIViewController\", \"viewWillAppear:\", (self, orig, animated) => {\n  let mine = false;\n  try { mine = target !== null && self.isEqual_(target); } catch (e) {}\n  if (mine) { onGesture(); return; }\n  return orig(animated);\n});\n\nfunction setup() {\n  log(\"[CornerMenu] ==== setup 0.3 ====\");\n  target = step(\"target\", () => cls(\"UIViewController\").alloc().init());\n  recognizer = step(\"recognizer\", () =>\n    cls(\"SBScreenEdgePanGestureRecognizer\").alloc()\n      .initWithTarget_action_(target, \"viewWillAppear:\"));\n  if (!recognizer) return;\n  step(\"edges right\", () => { recognizer.setEdges_(8); });\n  step(\"edge region\", () => { recognizer._setEdgeRegionSize_(pref(\"region\") || 220); });\n  step(\"name\", () => { recognizer.setName_(\"CornerMenu\"); });\n\n  const identity = step(\"display identity\", () =>\n    cls(\"UIScreen\").mainScreen().displayIdentity());\n  mgr = step(\"gesture manager\", () =>\n    cls(\"_UISystemGestureManager\").sharedInstance()\n      ._systemGestureManagerForDisplayWithIdentityCreatingIfNeeded_(identity));\n  if (mgr) step(\"register\", () => { mgr.addGestureRecognizer_(recognizer); });\n\n  win = step(\"window\", () =>\n    cls(\"UIWindow\").alloc().initWithFrame_([0, 0, device.width, device.height]));\n  if (!win) return;\n  step(\"window config\", () => {\n    win.setWindowLevel_(2000);\n    win.setUserInteractionEnabled_(false);\n    win.setBackgroundColor_(cls(\"UIColor\").clearColor());\n    const existing = views(\"UIWindow\");\n    if (existing && existing.length) {\n      const scene = existing[0].windowScene();\n      if (scene) win.setWindowScene_(scene);\n    }\n    win.setRootViewController_(cls(\"UIViewController\").alloc().init());\n  });\n  buildButtons();\n  win.setHidden_(false);\n  after(1.5, () => { if (win) win.setHidden_(true); });\n  log(\"[CornerMenu] ==== ready: swipe in from RIGHT edge, bottom corner ====\");\n}\n\nfunction teardown() {\n  log(\"[CornerMenu] ==== teardown ====\");\n  if (recognizer) step(\"disable\", () => { recognizer.setEnabled_(false); });\n  if (mgr && recognizer) step(\"unregister\", () => { mgr.removeGestureRecognizer_(recognizer); });\n  if (win) step(\"hide\", () => { win.setHidden_(true); });\n}\n\nsetup();\nonSwitch(on => { if (on) setup(); else teardown(); });\nonPrefs(() => {\n  if (recognizer) step(\"region pref\", () =>\n    recognizer._setEdgeRegionSize_(pref(\"region\") || 220));\n  if (win) { buildButtons(); win.setHidden_(false);\n             after(1.5, () => { if (win) win.setHidden_(true); }); }\n});\n"
+}
