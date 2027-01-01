@@ -1,10 +1,10 @@
-// CornerMenu 0.4 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Features:
-//   - CoreAnimation spring/smooth animations (open wave, hover pop, confirm pulse, collapse)
-//   - Liquid Glass (UIGlassEffect) with distinct Normal & Selected visual states
-//   - Haptic feedback (open, button selection tick, confirm impact)
-//   - Multiple custom Apps (5 dedicated slots + comma-separated list, auto name & icon)
-//   - Safe screen-edge padding & automatic dual-ring layout for many buttons
+// CornerMenu 0.5 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Fixes in 0.5:
+//   - Remove setShadowPath: (CGPath dangling pointer crash across autorelease pool)
+//   - Retain all UIColor instances in COLORS before reading .CGColor()
+//   - Enforce safe right & bottom screen margins + dynamic dual-ring capacity so
+//     first/last buttons are never clipped off-screen at any radius or button count
+//   - Keep icon + label cleanly inside the circular safe zone
 
 const ACTIONS = [
   { id: "home",       symbol: "house.fill",           name: "Home" },
@@ -31,6 +31,8 @@ let animGen = 0;        // generation counter to guard delayed hide timers
 let ringSplitDist = 0;  // radial threshold between inner & outer ring (0 = single ring)
 let loggedGlass = false, loggedAnim = false;
 
+// Retained UIColor palette (prevents temporary UIColor autorelease before CGColor use)
+let COLORS = null;
 // Haptic generators
 let haptics = { sel: null, light: null, med: null, heavy: null };
 
@@ -41,6 +43,27 @@ function step(name, fn) {
 }
 function rgba(r, g, b, a) {
   return cls("UIColor").colorWithRed_green_blue_alpha_(r, g, b, a);
+}
+function initColors() {
+  if (COLORS) return COLORS;
+  const UC = cls("UIColor");
+  COLORS = {
+    clear:          UC.clearColor(),
+    white:          UC.whiteColor(),
+    black:          UC.blackColor(),
+    borderNormal:   rgba(1.0, 1.0, 1.0, 0.50),
+    borderDim:      rgba(1.0, 1.0, 1.0, 0.34),
+    borderSelected: rgba(1.0, 1.0, 1.0, 0.94),
+    shadowSelected: rgba(0.40, 0.78, 1.0, 1.0),
+    topSheen:       rgba(1.0, 1.0, 1.0, 0.09),
+    glowSelected:   rgba(0.42, 0.80, 1.0, 0.25),
+    tintNormal:     rgba(1.0, 1.0, 1.0, 0.09),
+    tintClear:      rgba(1.0, 1.0, 1.0, 0.03),
+    tintDark:       rgba(0.06, 0.07, 0.11, 0.44),
+    tintSelLight:   rgba(0.28, 0.68, 1.0, 0.36),
+    tintSelDark:    rgba(0.32, 0.72, 1.0, 0.48),
+  };
+  return COLORS;
 }
 
 // ---------- Preferences ----------
@@ -260,6 +283,7 @@ function runAction(id) {
 
 // ---------- Liquid Glass Effects ----------
 function makeGlassEffect(selected) {
+  const C = initColors();
   const style = glassStyle();
   const isClear = style === "清透玻璃";
   const isDark  = style === "深色磨砂";
@@ -279,18 +303,10 @@ function makeGlassEffect(selected) {
       }
 
       try {
-        let tint = null;
-        if (selected) {
-          tint = isDark
-            ? rgba(0.32, 0.72, 1.0, 0.48)
-            : rgba(0.28, 0.68, 1.0, 0.36);
-        } else if (isDark) {
-          tint = rgba(0.06, 0.07, 0.11, 0.44);
-        } else if (isClear) {
-          tint = rgba(1.0, 1.0, 1.0, 0.03);
-        } else {
-          tint = rgba(1.0, 1.0, 1.0, 0.09);
-        }
+        let tint = C.tintNormal;
+        if (selected) tint = isDark ? C.tintSelDark : C.tintSelLight;
+        else if (isDark) tint = C.tintDark;
+        else if (isClear) tint = C.tintClear;
         e.setTintColor_(tint);
         okTint = true;
       } catch (err) {}
@@ -408,6 +424,7 @@ function setItemMotion(item, toX, toY, toScale, toAlpha, opts) {
 
 // ---------- Normal & Selected Glass Visuals ----------
 function applyButtonVisual(item, selected, anySelected, animate) {
+  const C = initColors();
   const needEffect = (item.isSelected !== selected);
   item.isSelected = selected;
 
@@ -430,16 +447,16 @@ function applyButtonVisual(item, selected, anySelected, animate) {
 
   if (selected) {
     fxLayer.setBorderWidth_(1.8);
-    fxLayer.setBorderColor_(rgba(1, 1, 1, 0.94).CGColor());
-    cLayer.setShadowColor_(rgba(0.40, 0.78, 1.0, 1.0).CGColor());
+    fxLayer.setBorderColor_(C.borderSelected.CGColor());
+    cLayer.setShadowColor_(C.shadowSelected.CGColor());
     cLayer.setShadowOpacity_(0.62);
     cLayer.setShadowRadius_(16);
     cLayer.setShadowOffset_([0, 0]);
     try { win.bringSubviewToFront_(item.container); } catch (e) {}
   } else {
     fxLayer.setBorderWidth_(0.85);
-    fxLayer.setBorderColor_(rgba(1, 1, 1, anySelected ? 0.34 : 0.50).CGColor());
-    cLayer.setShadowColor_(cls("UIColor").blackColor().CGColor());
+    fxLayer.setBorderColor_((anySelected ? C.borderDim : C.borderNormal).CGColor());
+    cLayer.setShadowColor_(C.black.CGColor());
     cLayer.setShadowOpacity_(0.26);
     cLayer.setShadowRadius_(10);
     cLayer.setShadowOffset_([0, 4]);
@@ -447,32 +464,51 @@ function applyButtonVisual(item, selected, anySelected, animate) {
 }
 
 // ---------- Arc Slot Geometry & Hit Testing ----------
+function ringAngles(rr, padRight, padBottom) {
+  // Ensure every button center stays inside [0, W - padRight] x [0, H - padBottom]
+  const safeR = Math.max(rr, Math.max(padRight, padBottom) + 12);
+  let aStart = Math.acos(Math.min(0.85, padRight / safeR));   // near right bezel (top of arc)
+  let aEnd   = Math.asin(Math.min(0.85, padBottom / safeR));  // near bottom bezel (left of arc)
+  if (aStart - aEnd < 0.25) {
+    const mid = Math.PI / 4;
+    aStart = mid + 0.125;
+    aEnd   = mid - 0.125;
+  }
+  return { aStart, aEnd };
+}
+
 function computeSlots() {
   const W = device.width, H = device.height;
   const n = btnItems.length, S = btnSize(), R = radius();
   if (!n) return;
 
-  const useDual = (layoutMode() !== "强制单弧") && (n > 8);
-  const outerCount = useDual ? Math.min(Math.max(Math.ceil(n * 0.58), 5), Math.min(n - 1, 9)) : n;
+  // Keep every orb (including 1.26x selected scale) fully inside bezel & above Home Indicator
+  const padRight  = Math.ceil(S * 0.66 + 12);
+  const padBottom = Math.ceil(S * 0.66 + 24);
+
+  const rOuter = Math.max(R, padBottom + 60);
+  const outerBounds = ringAngles(rOuter, padRight, padBottom);
+  const outerArcLen = rOuter * (outerBounds.aStart - outerBounds.aEnd);
+  const maxOnOuter  = Math.max(5, Math.floor(outerArcLen / (S * 1.02)) + 1);
+
+  const useDual = (layoutMode() !== "强制单弧") && (n > maxOnOuter);
+  const outerCount = useDual ? Math.min(maxOnOuter, n - 2) : n;
   const innerCount = n - outerCount;
-  const rOuter = R;
-  const rInner = Math.max(108, R - Math.max(S * 1.42, 74));
+  const rInner = Math.max(padBottom + 44, rOuter - Math.max(S * 1.42, 76));
   ringSplitDist = useDual ? (rOuter + rInner) / 2 : 0;
 
-  const edgePad = S * 0.65 + 14;
-
   function placeRing(startIdx, count, rr, ringId) {
-    const padAng = Math.asin(Math.min(0.42, edgePad / Math.max(rr, edgePad + 10)));
-    const aStart = Math.PI / 2 - padAng;
-    const aEnd   = padAng;
+    const { aStart, aEnd } = ringAngles(rr, padRight, padBottom);
     for (let k = 0; k < count; k++) {
-      const ang = count === 1 ? Math.PI / 4 : aStart - (aStart - aEnd) * (k / (count - 1));
+      const ang = count === 1
+        ? (aStart + aEnd) / 2
+        : aStart - (aStart - aEnd) * (k / (count - 1));
       const item = btnItems[startIdx + k];
       item.ring  = ringId;
       item.ringR = rr;
       item.ang   = ang;
-      item.baseX = W - rr * Math.cos(ang);
-      item.baseY = H - rr * Math.sin(ang);
+      item.baseX = Math.min(W - padRight, Math.max(padRight, W - rr * Math.cos(ang)));
+      item.baseY = Math.min(H - padBottom, Math.max(padBottom, H - rr * Math.sin(ang)));
     }
   }
 
@@ -496,6 +532,7 @@ function hitTest(dx, dy, dist) {
 
 // ---------- Build Buttons ----------
 function buildButtons() {
+  const C = initColors();
   for (const item of btnItems) {
     step("remove old button", () => item.container.removeFromSuperview());
   }
@@ -511,61 +548,51 @@ function buildButtons() {
     }
   } catch (e) {}
 
-  let shadowPath = null;
-  try {
-    shadowPath = cls("UIBezierPath").bezierPathWithOvalInRect_([0, 0, S, S]).CGPath();
-  } catch (e) {}
-
   const sharedFxNormal   = makeGlassEffect(false);
   const sharedFxSelected = makeGlassEffect(true);
 
   btnItems = buttons.map(b => {
-    // 1) Shadow & transform host (not clipped so outer glow/shadow renders freely)
+    // 1) Shadow & transform host (no setShadowPath_ to avoid CGPath autorelease crash)
     const container = cls("UIView").alloc().initWithFrame_([0, 0, S, S]);
     container.setBounds_([0, 0, S, S]);
-    container.setBackgroundColor_(cls("UIColor").clearColor());
+    container.setBackgroundColor_(C.clear);
     container.setClipsToBounds_(false);
     const cLayer = container.layer();
-    cLayer.setShadowColor_(cls("UIColor").blackColor().CGColor());
+    cLayer.setShadowColor_(C.black.CGColor());
     cLayer.setShadowOpacity_(0.26);
     cLayer.setShadowRadius_(10);
     cLayer.setShadowOffset_([0, 4]);
-    if (shadowPath) {
-      try { cLayer.setShadowPath_(shadowPath); } catch (e) {}
-    }
 
     // 2) Liquid glass orb
-    const fxNormal   = sharedFxNormal;
-    const fxSelected = sharedFxSelected;
-    const fx = cls("UIVisualEffectView").alloc().initWithEffect_(fxNormal);
+    const fx = cls("UIVisualEffectView").alloc().initWithEffect_(sharedFxNormal);
     fx.setFrame_([0, 0, S, S]);
     fx.setClipsToBounds_(true);
-    if (capsuleCfg) {
+    if (capsuleCfg && fx.respondsToSelector_("setCornerConfiguration:")) {
       try { fx.setCornerConfiguration_(capsuleCfg); } catch (e) {}
     }
     fx.layer().setCornerRadius_(S / 2);
     fx.layer().setBorderWidth_(0.85);
-    fx.layer().setBorderColor_(rgba(1, 1, 1, 0.50).CGColor());
+    fx.layer().setBorderColor_(C.borderNormal.CGColor());
 
     const content = fx.contentView();
 
-    // 2a) Subtle top specular sheen for authentic liquid-glass depth
-    const topSheen = cls("UIView").alloc().initWithFrame_([S * 0.20, 1.5, S * 0.60, S * 0.16]);
-    topSheen.setBackgroundColor_(rgba(1, 1, 1, 0.09));
-    topSheen.layer().setCornerRadius_(S * 0.08);
+    // 2a) Subtle top specular sheen for glass lens depth
+    const topSheen = cls("UIView").alloc().initWithFrame_([S * 0.22, 2, S * 0.56, S * 0.15]);
+    topSheen.setBackgroundColor_(C.topSheen);
+    topSheen.layer().setCornerRadius_(S * 0.075);
     content.addSubview_(topSheen);
 
-    // 2b) Selected-state luminous refraction overlay (animates alpha 0 -> 1)
+    // 2b) Selected-state luminous refraction overlay
     const glow = cls("UIView").alloc().initWithFrame_([0, 0, S, S]);
-    glow.setBackgroundColor_(rgba(0.42, 0.80, 1.0, 0.25));
+    glow.setBackgroundColor_(C.glowSelected);
     glow.setAlpha_(0.0);
     content.addSubview_(glow);
 
-    // 2c) Icon (full-color rounded icon for custom Apps; crisp white SF Symbol for system actions)
+    // 2c) Icon (full-color rounded icon for custom Apps; white SF Symbol for system actions)
     const isApp = !!b.bundle;
     const iconFrame = isApp
-      ? [S * 0.26, S * 0.12, S * 0.48, S * 0.48]
-      : [S * 0.24, S * 0.14, S * 0.52, S * 0.44];
+      ? [S * 0.27, S * 0.13, S * 0.46, S * 0.46]
+      : [S * 0.25, S * 0.14, S * 0.50, S * 0.42];
     const icon = cls("UIImageView").alloc().initWithFrame_(iconFrame);
     icon.setContentMode_(1); // aspectFit
     let img = null;
@@ -574,33 +601,33 @@ function buildButtons() {
         cls("UIImage")._applicationIconImageForBundleIdentifier_format_scale_(b.bundle, 0, device.scale));
       if (img) {
         icon.setImage_(img);
-        icon.layer().setCornerRadius_(S * 0.11);
+        icon.layer().setCornerRadius_(S * 0.10);
         icon.setClipsToBounds_(true);
       } else {
         const fb = cls("UIImage").systemImageNamed_("app.fill");
         if (fb) icon.setImage_(fb);
-        icon.setTintColor_(cls("UIColor").whiteColor());
+        icon.setTintColor_(C.white);
       }
     } else {
       img = cls("UIImage").systemImageNamed_(b.symbol);
       if (img) icon.setImage_(img);
-      icon.setTintColor_(cls("UIColor").whiteColor());
-      icon.layer().setShadowColor_(cls("UIColor").blackColor().CGColor());
+      icon.setTintColor_(C.white);
+      icon.layer().setShadowColor_(C.black.CGColor());
       icon.layer().setShadowOpacity_(0.35);
       icon.layer().setShadowRadius_(2);
       icon.layer().setShadowOffset_([0, 1]);
     }
     content.addSubview_(icon);
 
-    // 2d) Label with subtle legibility shadow
-    const label = cls("UILabel").alloc().initWithFrame_([2, S * 0.63, S - 4, S * 0.28]);
+    // 2d) Label inset inside circular safe zone so curved rim never clips text
+    const label = cls("UILabel").alloc().initWithFrame_([S * 0.10, S * 0.58, S * 0.80, S * 0.26]);
     label.setText_(b.name);
     label.setTextAlignment_(1);
     label.setAdjustsFontSizeToFitWidth_(true);
-    label.setMinimumScaleFactor_(0.68);
-    label.setFont_(cls("UIFont").systemFontOfSize_weight_(Math.max(9, S * 0.185), 0.23)); // medium
-    label.setTextColor_(cls("UIColor").whiteColor());
-    label.layer().setShadowColor_(cls("UIColor").blackColor().CGColor());
+    label.setMinimumScaleFactor_(0.65);
+    label.setFont_(cls("UIFont").systemFontOfSize_weight_(Math.max(9, S * 0.18), 0.23));
+    label.setTextColor_(C.white);
+    label.layer().setShadowColor_(C.black.CGColor());
     label.layer().setShadowOpacity_(0.45);
     label.layer().setShadowRadius_(2);
     label.layer().setShadowOffset_([0, 1]);
@@ -611,7 +638,8 @@ function buildButtons() {
 
     return {
       container, fx, glow, topSheen, icon, label,
-      fxNormal, fxSelected,
+      fxNormal: sharedFxNormal,
+      fxSelected: sharedFxSelected,
       isSelected: false,
       glowAlpha: 0.0,
       cx: W, cy: H, scale: 0.36, alpha: 0.0,
@@ -641,8 +669,7 @@ function openMenu(isPreview) {
     applyButtonVisual(item, false, false, false);
 
     if (animated) {
-      // Seed starting state near the corner along each button's ray
-      const startR = 26;
+      const startR = 28;
       const sx = W - startR * Math.cos(item.ang);
       const sy = H - startR * Math.sin(item.ang);
       item.cx = sx; item.cy = sy; item.scale = 0.36; item.alpha = 0.0;
@@ -650,7 +677,6 @@ function openMenu(isPreview) {
       item.container.setTransform_([0.36, 0, 0, 0.36, 0, 0]);
       item.container.setAlpha_(0.0);
 
-      // Wave progression via mass so every button launches at t=0 with organic fan-out
       const frac = n > 1 ? i / (n - 1) : 0;
       setItemMotion(item, item.baseX, item.baseY, 1.0, 0.96, {
         fromExact: true,
@@ -682,15 +708,18 @@ function updateHighlight(newIdx, silent) {
   if (!silent && newIdx >= 0 && newIdx !== prevIdx) hapticSelect();
 
   const W = device.width, H = device.height;
+  const S = btnSize();
+  const padRight  = Math.ceil(S * 0.66 + 12);
+  const padBottom = Math.ceil(S * 0.66 + 24);
   const anySel = newIdx >= 0;
 
   for (let i = 0; i < btnItems.length; i++) {
     const item = btnItems[i];
     const isSel = (i === newIdx);
     const popDist = isSel ? 14 : 0;
-    const toX = W - (item.ringR + popDist) * Math.cos(item.ang);
-    const toY = H - (item.ringR + popDist) * Math.sin(item.ang);
-    const toScale = isSel ? 1.28 : (anySel ? 0.94 : 1.0);
+    const toX = Math.min(W - padRight, Math.max(padRight, item.baseX - popDist * Math.cos(item.ang)));
+    const toY = Math.min(H - padBottom, Math.max(padBottom, item.baseY - popDist * Math.sin(item.ang)));
+    const toScale = isSel ? 1.26 : (anySel ? 0.94 : 1.0);
     const toAlpha = isSel ? 1.0 : (anySel ? 0.74 : 0.96);
 
     applyButtonVisual(item, isSel, anySel, true);
@@ -719,10 +748,9 @@ function closeMenu(triggeredIdx) {
   for (let i = 0; i < btnItems.length; i++) {
     const item = btnItems[i];
     if (i === triggeredIdx) {
-      // Confirm pulse: selected glass orb expands softly and dissolves
-      const toX = W - (item.ringR + 22) * Math.cos(item.ang);
-      const toY = H - (item.ringR + 22) * Math.sin(item.ang);
-      setItemMotion(item, toX, toY, 1.46, 0.0, {
+      const toX = item.baseX - 22 * Math.cos(item.ang);
+      const toY = item.baseY - 22 * Math.sin(item.ang);
+      setItemMotion(item, toX, toY, 1.44, 0.0, {
         spring: false,
         duration: 0.18,
         alphaDuration: 0.16,
@@ -762,7 +790,7 @@ function onGesture() {
     log("[CornerMenu] began loc=" + JSON.stringify(loc));
   } else if (state === 2) {
     const idx = hitTest(dx, dy, dist);
-    updateHighlight(idx);
+    updateHighlight(idx, false);
   } else if (state === 3) {
     const pick = highlighted;
     const valid = pick >= 0 && dist > DEADZONE && buttons[pick];
@@ -806,10 +834,11 @@ function cleanupPrevious() {
 
 function setup() {
   cleanupPrevious();
+  initColors();
   isEnabled = true;
   loggedGlass = false;
   loggedAnim = false;
-  log("[CornerMenu] ==== setup 0.4 ====");
+  log("[CornerMenu] ==== setup 0.5 ====");
 
   target = step("target", () => cls("UIViewController").alloc().init());
   recognizer = step("recognizer", () =>
@@ -833,7 +862,7 @@ function setup() {
   step("window config", () => {
     win.setWindowLevel_(2000);
     win.setUserInteractionEnabled_(false);
-    win.setBackgroundColor_(cls("UIColor").clearColor());
+    win.setBackgroundColor_(initColors().clear);
     const existing = views("UIWindow");
     if (existing && existing.length) {
       const scene = existing[0].windowScene();
@@ -845,7 +874,7 @@ function setup() {
   initHaptics();
   buildButtons();
   openMenu(true);
-  log("[CornerMenu] ==== ready 0.4: swipe in from RIGHT edge, bottom corner ====");
+  log("[CornerMenu] ==== ready 0.5: swipe in from RIGHT edge, bottom corner ====");
 }
 
 function teardown() {

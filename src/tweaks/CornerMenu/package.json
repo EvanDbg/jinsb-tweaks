@@ -1,9 +1,9 @@
 {
   "id": "com.evan.cornermenu",
   "name": "CornerMenu",
-  "version": "0.4",
+  "version": "0.5",
   "author": "Evan",
-  "description": "Liquid-glass corner arc menu with spring animations, normal/selected glass states, haptic feedback, and multiple custom apps.",
+  "description": "Liquid-glass corner arc menu (0.5: fix setShadowPath crash & screen-edge layout clipping) with animations, haptics, and multiple custom apps.",
   "section": "Tweaks",
   "prefs": [
     {

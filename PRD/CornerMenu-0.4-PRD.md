@@ -107,3 +107,17 @@
 - **私有 API 降级**：`UIGlassEffect` 的 `setInteractive:`、`setTintColor:` 及 `UICornerConfiguration` 均做独立 `try/catch` 保护并输出探测日志，确保在任意 iOS 27 小版本都不会引起 SpringBoard 崩溃。
 - **主线程性能**：动画由 CoreAnimation 渲染服务接管，手势移动仅在 `highlighted` 索引真正变化时才触发选中态切换、动画重算与震动，避免每帧重复创建效果对象或频繁震动。
 - **资源释放**：`teardown()` 同步停止动画、注销手势、隐藏窗口，确保关闭开关可干净撤销。
+
+---
+
+## 5. 0.5 真机问题修复记录（2027-01-02）
+
+根据真机反馈与截图定位到两处根因并修复（版本升至 **0.5**）：
+
+1. **SpringBoard 崩溃（`setShadowPath:`）**：
+   - 根因：`UIBezierPath.bezierPathWithOvalInRect_().CGPath()` 返回的 `CGPathRef` 为非 ObjC 裸指针，jinsb `resident.js` 每次调用带自动释放池，临时 `UIBezierPath` 立即释放导致 `setShadowPath:` 解引用悬空指针触发 `EXC_BAD_ACCESS (0x105)`。
+   - 修复：彻底移除 `UIBezierPath` / `setShadowPath:`，并将全部 `UIColor` 持久保存在模块级 `COLORS` 缓存中，确保所有 `.CGColor()` 引用背后对象常驻不被释放。
+2. **原有布局显示不完整与高亮按钮变形**：
+   - 根因：0.3 起止角度为 `90° -> 0°`，首按钮 `x=W` 被右边缘切半、尾按钮 `y=H` 被底边缘切半；同时高亮态带 `transform` 时调用 `setFrame_` 引发 UIKit 变形裁切。
+   - 修复：强制安全边距（右侧 `S*0.66+12`、底部 `S*0.66+24` 避开 Home Indicator），按实际有效弧长动态计算外弧容量与自动双弧切换；彻底改用 `bounds + center + transform` 定位；图标与文字内缩至圆形安全区防止被圆角边缘切字。
+
