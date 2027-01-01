@@ -1,0 +1,1 @@
+{"author":"Evan","description":"Read-only: checks which SpringBoard classes/methods for a corner shortcut menu exist on this iOS. Results in the log.","id":"com.evan.arcprobe","name":"ArcProbe","prefs":[{"kind":"note","title":"Enable, tap Inject, then copy the [ArcProbe] lines from the Log tab."}],"section":"Diagnostics","version":"1.0"}
