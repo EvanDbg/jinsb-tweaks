@@ -22,15 +22,19 @@
 - 源里三个插件：
   - **ArcProbe 1.1**：只读探查（类/selector 存活），已完成使命，可留作诊断
   - **ArcTest 0.2**：JS 可行性原型，已证明全链通，可留作参考
-  - **CornerMenu 0.3**：正式版当前版本，右下角触发（右边缘下部往左滑）、
-    UIGlassEffect 液态玻璃按钮、SF Symbols + 中文标签、按钮开关/自定义 App/尺寸可设置
+  - **CornerMenu 0.4**：正式版当前版本，右下角触发（右边缘下部往左滑）、
+    CoreAnimation 弹簧/柔和动画（展开波浪/悬停弹出/确认脉冲/收拢）、
+    UIGlassEffect 正常态与选中态液态玻璃区分（折射 tint + 内发光 + 外光晕 + 描边）、
+    三段式触觉震动反馈、多自定义 App（5 槽位+逗号扩展+自动名称与图标）、
+    安全边距与自动双弧布局
 
 用户实测反馈（按时间）：
 1. 0.1 左下角底边触发：触发困难（与 Home 手势抢）、没看到图标。
    但日志证明触发成功 4 次（锁屏×2、上个App、播放暂停均执行）。
 2. 用户要求改右下角 → 0.2 改右边缘下部触发、一触发全展开、窗口挂 scene、启动闪现预览。
 3. 用户反馈图标丑、挤在一起分不清、按钮不能设置 → 0.3 液态玻璃 + 半径 290 拉开间距
-   + SF Symbols + 中文名 + 每按钮开关。**0.3 用户尚未反馈。**
+   + SF Symbols + 中文名 + 每按钮开关。
+4. 用户提出参考原版新增 4 项能力：动画效果、正常/选中态液态玻璃、震动效果、多个自定义 App → 0.4 已实现并构建入源，**0.4 待真机实测反馈。**
 
 ## 3. 已验证的技术链路（核心资产，勿重新摸索）
 
@@ -157,10 +161,8 @@ CornerMenu tweak.js 要点：
 ## 6. 发布流程（每次改版照做）
 
 1. 改 `src/tweaks/CornerMenu/tweak.js`（和/或 package.json），**升 version**
-2. 构建：用 jinsb 官方 `tools/make_source.py src -o public`，
-   或本项目脚本 build_source.py（沙盒 ~/workspace/arc-jinsb/build_source.py，
-   逻辑：读 src/source.json + tweaks/*/package.json+tweak.js，生成
-   public/repo.json 与 public/packages/<id>-<version>.json，sha256 写进 repo.json）
+2. 构建：直接运行仓库根目录 `python3 build_source.py src -o .`（与 jinsb 官方
+   `tools/make_source.py` 完全兼容，自动生成 `repo.json` 与 `packages/<id>-<version>.json` 及 sha256）
 3. 把 public/repo.json、public/packages/*.json 覆盖回仓库根对应位置，
    src/ 同步源码，commit + push main
 4. GitHub Pages 自动部署（约 30 秒）；验证

@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.3",
+   "version": "0.4",
    "author": "Evan",
-   "description": "Swipe in from the right edge near the bottom corner to open a liquid-glass arc menu; drag to a button and release. Buttons configurable in settings.",
+   "description": "Liquid-glass corner arc menu with spring animations, normal/selected glass states, haptic feedback, and multiple custom apps.",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.3.json",
-   "sha256": "50483213d5d7a08a3a25d7f0f885d03fc7d7d543826f9015dfa1a3bcb6818bf5"
+   "file": "packages/com.evan.cornermenu-0.4.json",
+   "sha256": "e2be37c674aa7a2c139d8936aac4a9db7094f9416ddcdf4c2973a48dee19ecce"
   }
  ]
 }

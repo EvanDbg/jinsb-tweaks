@@ -1,1 +1,165 @@
-{"id": "com.evan.cornermenu", "name": "CornerMenu", "version": "0.3", "author": "Evan", "description": "Swipe in from the right edge near the bottom corner to open a liquid-glass arc menu; drag to a button and release. Buttons configurable in settings.", "section": "Tweaks", "prefs": [{"kind": "note", "title": "从右边缘靠下往左滑，拖到按钮松手触发。下面每个开关控制一个按钮是否显示。"}, {"key": "radius", "title": "弧半径", "kind": "slider", "min": 160, "max": 380, "step": 5, "default": 290}, {"key": "btnSize", "title": "按钮大小", "kind": "slider", "min": 44, "max": 72, "step": 2, "default": 54}, {"key": "region", "title": "触发区大小", "kind": "slider", "min": 80, "max": 400, "step": 5, "default": 220}, {"key": "customApp", "title": "自定义App的Bundle ID（留空不用）", "kind": "text", "default": ""}, {"key": "btn_home", "title": "显示：Home", "kind": "switch", "default": true}, {"key": "btn_lock", "title": "显示：锁屏", "kind": "switch", "default": true}, {"key": "btn_cc", "title": "显示：控制中心", "kind": "switch", "default": true}, {"key": "btn_nc", "title": "显示：通知", "kind": "switch", "default": true}, {"key": "btn_screenshot", "title": "显示：截图", "kind": "switch", "default": true}, {"key": "btn_flashlight", "title": "显示：手电", "kind": "switch", "default": true}, {"key": "btn_playpause", "title": "显示：播放/暂停", "kind": "switch", "default": true}, {"key": "btn_prevapp", "title": "显示：上个App", "kind": "switch", "default": true}, {"key": "btn_siri", "title": "显示：Siri", "kind": "switch", "default": true}, {"key": "btn_ringer", "title": "显示：静音", "kind": "switch", "default": true}, {"key": "btn_cancel", "title": "显示：取消", "kind": "switch", "default": true}]}
+{
+  "id": "com.evan.cornermenu",
+  "name": "CornerMenu",
+  "version": "0.4",
+  "author": "Evan",
+  "description": "Liquid-glass corner arc menu with spring animations, normal/selected glass states, haptic feedback, and multiple custom apps.",
+  "section": "Tweaks",
+  "prefs": [
+    {
+      "kind": "note",
+      "title": "从右边缘靠下往左滑展开弧形菜单，拖到按钮松手触发。自定义App支持填 Bundle ID（可加 =名称，如 com.tencent.xin=微信，也可用逗号填多个）。"
+    },
+    {
+      "key": "glassStyle",
+      "title": "液态玻璃风格",
+      "kind": "choice",
+      "options": ["标准液态玻璃", "清透玻璃", "深色磨砂"],
+      "default": "标准液态玻璃"
+    },
+    {
+      "key": "animStyle",
+      "title": "动画效果",
+      "kind": "choice",
+      "options": ["弹簧", "柔和", "关闭"],
+      "default": "弹簧"
+    },
+    {
+      "key": "haptic",
+      "title": "震动反馈",
+      "kind": "choice",
+      "options": ["适中", "轻柔", "强劲", "关闭"],
+      "default": "适中"
+    },
+    {
+      "key": "layoutMode",
+      "title": "多按钮布局",
+      "kind": "choice",
+      "options": ["自动双弧", "强制单弧"],
+      "default": "自动双弧"
+    },
+    {
+      "key": "radius",
+      "title": "弧半径",
+      "kind": "slider",
+      "min": 160,
+      "max": 380,
+      "step": 5,
+      "default": 290
+    },
+    {
+      "key": "btnSize",
+      "title": "按钮大小",
+      "kind": "slider",
+      "min": 44,
+      "max": 72,
+      "step": 2,
+      "default": 54
+    },
+    {
+      "key": "region",
+      "title": "触发区大小",
+      "kind": "slider",
+      "min": 80,
+      "max": 400,
+      "step": 5,
+      "default": 220
+    },
+    {
+      "key": "customApp",
+      "title": "自定义App 1 (Bundle ID)",
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "customApp2",
+      "title": "自定义App 2",
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "customApp3",
+      "title": "自定义App 3",
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "customApp4",
+      "title": "自定义App 4",
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "customApp5",
+      "title": "自定义App 5",
+      "kind": "text",
+      "default": ""
+    },
+    {
+      "key": "btn_home",
+      "title": "显示：Home",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_lock",
+      "title": "显示：锁屏",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_cc",
+      "title": "显示：控制中心",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_nc",
+      "title": "显示：通知",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_screenshot",
+      "title": "显示：截图",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_flashlight",
+      "title": "显示：手电",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_playpause",
+      "title": "显示：播放/暂停",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_prevapp",
+      "title": "显示：上个App",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_siri",
+      "title": "显示：Siri",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_ringer",
+      "title": "显示：静音",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_cancel",
+      "title": "显示：取消",
+      "kind": "switch",
+      "default": true
+    }
+  ]
+}
