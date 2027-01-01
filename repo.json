@@ -21,6 +21,16 @@
    "section": "Diagnostics",
    "file": "packages/com.evan.arctest-0.2.json",
    "sha256": "63fc76328316942dc24c0158d955f830e3b4792ce2e6f9f19d917ba5ed9d2771"
+  },
+  {
+   "id": "com.evan.cornermenu",
+   "name": "CornerMenu",
+   "version": "0.1",
+   "author": "Evan",
+   "description": "Swipe from the bottom-left corner to open an arc menu; drag to a button and release to run it. Switch off to remove the gesture.",
+   "section": "Tweaks",
+   "file": "packages/com.evan.cornermenu-0.1.json",
+   "sha256": "c5011cd87c3f1e59c0e1efa5cd12adc90c971c1052f009917757a1320be0a3d7"
   }
  ]
 }
