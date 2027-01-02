@@ -1,96 +1,66 @@
-// ArcProbe 1.3 - Read-only round 4 diagnostic for iOS 27.0.1 Face ID SpringBoard.
+// ArcProbe 1.4 - Read-only round 5 diagnostic for iOS 27.0.1 background luminance detection.
 // Hooks nothing and mutates nothing. Probes:
-//   1. Face ID Home return paths (SBHomeButtonPressHandler, SBHomeScreenController,
-//      SBAppLayout, SBMainWorkspaceTransitionRequest, SBWorkspaceApplicationSceneTransitionContext,
-//      SBHomeScreenEntity, SBSwitcherController, SBMainSwitcherControllerCoordinator,
-//      SBHomeHardwareButton / Actions, SBUIController, AXSpringBoardServer, SBIconController)
-//   2. Status-bar tap-to-scroll-to-top verification (UIStatusBarTapAction full methods,
-//      statusBarManager -> statusBarWindow/statusBar, lastInteractedScene, SpringBoard statusBar)
+//   1. Region-level GPU luma tracking (_UILumaTrackingBackdropView, MTLumaDodgePillView,
+//      MTLumaDodgePillSettings, SBHomeGrabberView, MTMaterialView)
+//   2. Wallpaper / Home Screen legibility (_UILegibilitySettings, SBWallpaperController,
+//      PBUIWallpaperController, PBUIColorStatistics, SBHomeScreenController legibility)
+//   3. Foreground FBScene settings/clientSettings (userInterfaceStyle, statusBarStyle)
+//      and statusBarManager style requests
 
 const TARGETS = [
-  // --- 1. Home return paths (Face ID iOS 27) ---
-  { group: "home", name: "SBHomeButtonPressHandler", dumpAll: true,
+  // --- 1. GPU real-time luminance sampling ---
+  { group: "luma", name: "_UILumaTrackingBackdropView", dumpAll: true,
+    selectors: ["initWithTransitionBoundaries:delegate:frame:", "backgroundLuminance",
+                "backgroundLuminanceLevel", "isPaused", "setPaused:", "transitionBoundaries",
+                "unpauseAfterSeedingWithLumaLevel:"],
+    keywords: [] },
+  { group: "luma", name: "MTLumaDodgePillView",
+    selectors: ["initWithFrame:settings:", "initWithFrame:settings:graphicsQuality:",
+                "style", "setStyle:", "backgroundLuminance", "backgroundLuminanceBias",
+                "setBackgroundLuminanceBias:", "backgroundLumninanceObserver",
+                "setBackgroundLumninanceObserver:", "resetBackgroundLuminanceHysteresis"],
+    keywords: ["luma", "luminance", "background", "style", "init", "observer", "delegate", "sample", "setting", "bias", "pause", "reset"] },
+  { group: "luma", name: "MTLumaDodgePillSettings",
+    selectors: ["sharedInstance"],
+    keywords: ["shared", "default", "bright", "dark", "luma", "min", "max", "threshold", "color", "style"] },
+  { group: "luma", name: "MTLumaDodgePillDomain",
+    selectors: ["rootSettings"],
+    keywords: ["root", "setting", "shared"] },
+  { group: "luma", name: "SBHomeGrabberView",
+    selectors: ["color", "setColorBias:", "autoHides"],
+    keywords: ["luma", "luminance", "pill", "color", "style", "background", "observer", "bias", "settings"] },
+  { group: "luma", name: "MTMaterialView",
     selectors: [],
-    keywords: [] },
-  { group: "home", name: "SBHomeScreenController",
-    selectors: ["presentHomeScreen", "dismissPresentedViewController", "activateHomeScreen"],
-    keywords: ["home", "present", "dismiss", "activate", "return", "transition", "show", "root", "icon", "page", "workspace", "unlock", "reveal"] },
-  { group: "home", name: "SBAppLayout",
-    selectors: ["homeScreenAppLayout"],
-    keywords: ["home", "shared", "layout", "default", "empty", "init"] },
-  { group: "home", name: "SBWorkspaceEntity",
-    selectors: ["entity"],
-    keywords: ["entity", "home", "empty", "previous", "init", "layout"] },
-  { group: "home", name: "SBHomeScreenEntity", dumpAll: true,
-    selectors: ["entity"],
-    keywords: [] },
-  { group: "home", name: "SBEmptyWorkspaceEntity", dumpAll: true,
-    selectors: ["entity"],
-    keywords: [] },
-  { group: "home", name: "SBMainWorkspace",
-    selectors: ["sharedInstance", "createRequestWithOptions:", "executeTransitionRequest:",
-                "requestTransitionWithOptions:displayConfiguration:builder:validator:",
-                "requestTransitionWithBuilder:"],
-    keywords: ["create", "execute", "transition", "request", "home", "switcher", "dismiss", "activate", "layout", "entity"] },
-  { group: "home", name: "SBMainWorkspaceTransitionRequest",
-    selectors: ["initWithDisplayConfiguration:", "setApplicationContext:", "setSource:",
-                "setEventLabel:", "finalize"],
-    keywords: ["init", "context", "application", "entity", "layout", "home", "source", "event", "final", "set", "modify", "switcher"] },
-  { group: "home", name: "SBWorkspaceApplicationSceneTransitionContext",
-    selectors: ["setEntity:forLayoutRole:", "setActivatingEntity:", "setBackground:",
-                "setAnimationDisabled:"],
-    keywords: ["entity", "layout", "role", "activat", "home", "set", "previous", "background", "animat", "scene"] },
-  { group: "home", name: "SBSwitcherController",
-    selectors: ["handleHomeButtonPress", "handleHomeButtonDoublePress",
-                "activateMainSwitcherWithSource:animated:", "dismissMainSwitcherWithSource:animated:",
-                "isMainSwitcherVisible", "layoutState"],
-    keywords: ["home", "activate", "dismiss", "transition", "perform", "switcher", "layout", "request", "handle", "button", "gesture", "toggle", "unlock"] },
-  { group: "home", name: "SBMainSwitcherControllerCoordinator",
-    selectors: ["sharedInstance", "sharedInstanceIfExists"],
-    keywords: ["home", "activate", "dismiss", "transition", "perform", "request", "toggle", "layout", "handle", "button"] },
-  { group: "home", name: "SBHomeHardwareButton",
-    selectors: ["homeButtonType", "buttonActions", "singlePressUp:", "_singlePressUp:",
-                "acceleratedSinglePressUp:", "emulateHomeButtonEventsIfNeeded:",
-                "performWhenMenuButtonIsUpUsingBlock:"],
-    keywords: ["single", "press", "home", "button", "action", "emulate", "type", "perform", "simulate"] },
-  { group: "home", name: "SBHomeHardwareButtonActions",
-    selectors: ["performSinglePressUpActions", "performSinglePressUpActionsWithSourceType:",
-                "performInitialButtonDownActions", "performInitialButtonUpActions",
-                "performFinalButtonUpActions", "performFinalButtonUpActionsWithSourceType:",
-                "performDoublePressDownActions"],
-    keywords: ["single", "press", "perform", "action", "home", "up", "down", "source", "double"] },
-  { group: "home", name: "SBUIController",
-    selectors: ["sharedInstance", "sharedInstanceIfExists",
-                "handleHomeButtonSinglePressUp", "handleHomeButtonSinglePressUpForWindowScene:",
-                "clickedMenuButton"],
-    keywords: ["home", "menu", "single", "press", "dismiss", "activate", "workspace", "scene"] },
-  { group: "home", name: "AXSpringBoardServer",
-    selectors: ["server", "goHome", "pressHomeButton", "activateSiri", "toggleAppSwitcher"],
-    keywords: ["server", "shared", "home", "press", "button", "switcher", "action", "perform", "system", "unlock", "scroll"] },
-  { group: "home", name: "SBIconController",
-    selectors: ["sharedInstance", "sharedInstanceIfExists"],
-    keywords: ["home", "root", "dismiss", "scroll", "page", "present", "activate", "return", "today", "library"] },
-  { group: "home", name: "SBSystemActionExecutor",
-    selectors: [],
-    keywords: ["home", "action", "execute", "perform", "shared", "init"] },
+    keywords: ["luma", "luminance", "legibility", "recipe", "backdrop", "color", "observer"] },
 
-  // --- 2. Status bar scroll-to-top verification ---
-  { group: "scrolltop", name: "UIStatusBarTapAction", dumpAll: true,
-    selectors: ["initWithType:xPosition:", "type", "xPosition", "UIActionType"],
+  // --- 2. Wallpaper & Home Screen legibility ---
+  { group: "wallpaper", name: "_UILegibilitySettings", dumpAll: true,
+    selectors: ["style", "primaryColor", "secondaryColor", "shadowColor"],
     keywords: [] },
-  { group: "scrolltop", name: "UIStatusBarWindow",
-    selectors: ["statusBar", "touchesEnded:withEvent:"],
-    keywords: ["tap", "touch", "scroll", "status", "action", "handle", "event", "hit"] },
-  { group: "scrolltop", name: "UIStatusBar_Modern",
-    selectors: [],
-    keywords: ["tap", "touch", "scroll", "status", "action", "handle", "event"] },
-  { group: "scrolltop", name: "_UIStatusBar",
-    selectors: [],
-    keywords: ["tap", "touch", "scroll", "status", "action", "handle", "event"] },
-  { group: "scrolltop", name: "SpringBoard",
-    selectors: ["homeButtonPressHandler", "homeHardwareButton", "mainWorkspace",
-                "_application:statusBarTouchesEnded:", "_simulateHomeButtonPress"],
-    keywords: ["statusbar", "scroll", "homebutton", "homescreen", "presshandler"] },
+  { group: "wallpaper", name: "SBWallpaperController",
+    selectors: ["sharedInstance", "legibilitySettingsForVariant:", "activeVariant",
+                "averageColorForVariant:", "contrastForVariant:"],
+    keywords: ["shared", "legibility", "variant", "color", "average", "contrast", "luma", "bright", "home", "statistics"] },
+  { group: "wallpaper", name: "PBUIWallpaperController",
+    selectors: ["sharedInstance", "legibilitySettingsForVariant:", "activeVariant"],
+    keywords: ["shared", "legibility", "variant", "color", "average", "contrast", "luma", "statistics"] },
+  { group: "wallpaper", name: "PBUIColorStatistics", dumpAll: true,
+    selectors: ["averageColor", "averageContrast"],
+    keywords: [] },
+  { group: "wallpaper", name: "SBFWallpaperConfigurationManager",
+    selectors: ["sharedInstance"],
+    keywords: ["shared", "legibility", "color", "variant", "home"] },
+
+  // --- 3. Foreground Scene & Status Bar appearance ---
+  { group: "scene", name: "UIApplicationSceneSettings",
+    selectors: ["userInterfaceStyle", "interfaceOrientation", "isForeground"],
+    keywords: ["userinterface", "style", "appearance", "color", "dark", "light", "luma", "status"] },
+  { group: "scene", name: "UIApplicationSceneClientSettings",
+    selectors: ["statusBarStyle", "statusBarHidden", "backgroundStyle", "homeIndicatorAutoHidden"],
+    keywords: ["status", "style", "background", "color", "dark", "light", "home", "indicator", "luma"] },
+  { group: "scene", name: "SBWindowSceneStatusBarManager",
+    selectors: ["leadingStatusBarStyleRequest", "trailingStatusBarStyleRequest", "statusBarOrientation"],
+    keywords: ["style", "legibility", "color", "foreground", "dark", "light", "request"] },
 ];
 
 function safeStr(v) {
@@ -176,190 +146,182 @@ function probeClass(t) {
     lines.push((found ? "  OK   " : "  MISS ") + sel);
     if (found) ok++; else miss++;
   }
-  const hits = t.dumpAll ? parseMethods(desc, 50) : extractKeywordHits(desc, t.keywords, 36);
+  const hits = t.dumpAll ? parseMethods(desc, 50) : extractKeywordHits(desc, t.keywords, 34);
   log("[ArcProbe] OK class", t.group, t.name, "super=" + superclassNameOf(C), "methods=" + desc.length + "ch");
   for (const line of lines) log("[ArcProbe]" + line);
   if (hits.length) log("[ArcProbe]   " + (t.dumpAll ? "all:" : "hits:"), hits.join(" | "));
   return { ok, miss };
 }
 
+function fmtRect(r) {
+  if (Array.isArray(r) && r.length >= 4) {
+    return "[" + r.map(n => Math.round(Number(n) * 10) / 10).join(",") + "]";
+  }
+  return safeStr(r);
+}
+
 function probeLiveInstances() {
   log("[ArcProbe] ---- LIVE READ-ONLY CHECKS ----");
   const app = cls("UIApplication").sharedApplication();
 
-  // 1) SpringBoard homeButtonPressHandler & homeHardwareButton & mainWorkspace
-  try {
-    if (app && app.respondsToSelector_("homeButtonPressHandler")) {
-      const h = app.homeButtonPressHandler();
-      log("[ArcProbe] LIVE sb.homeButtonPressHandler=" + classNameOf(h));
-      if (h) log("[ArcProbe] LIVE homeButtonPressHandler all:", parseMethods(methodList(h), 40).join(" | "));
-    } else {
-      log("[ArcProbe] LIVE sb.homeButtonPressHandler: selector missing");
-    }
-  } catch (e) { log("[ArcProbe] LIVE homeButtonPressHandler ERR " + e); }
-
-  try {
-    if (app && app.respondsToSelector_("homeHardwareButton")) {
-      const hb = app.homeHardwareButton();
-      let hbType = "?";
-      if (hb && hb.respondsToSelector_("homeButtonType")) hbType = safeStr(hb.homeButtonType());
-      log("[ArcProbe] LIVE sb.homeHardwareButton=" + classNameOf(hb) + " homeButtonType=" + hbType);
-      if (hb && hb.respondsToSelector_("buttonActions")) {
-        const ba = hb.buttonActions();
-        log("[ArcProbe] LIVE hb.buttonActions=" + classNameOf(ba));
-        if (ba) log("[ArcProbe] LIVE ba hits:", extractKeywordHits(methodList(ba), ["single", "press", "home", "perform", "action"], 30).join(" | "));
+  // 1) Existing luma / home grabber views in SpringBoard hierarchy
+  for (const vName of ["MTLumaDodgePillView", "_UILumaTrackingBackdropView", "SBHomeGrabberView"]) {
+    try {
+      const vs = views(vName) || [];
+      log("[ArcProbe] LIVE views(" + vName + ")=" + vs.length);
+      for (let i = 0; i < Math.min(vs.length, 4); i++) {
+        const v = vs[i];
+        let info = "idx=" + i;
+        try { if (v.respondsToSelector_("frame")) info += " frame=" + fmtRect(v.frame()); } catch (e) {}
+        try { if (v.respondsToSelector_("alpha")) info += " alpha=" + safeStr(v.alpha()); } catch (e) {}
+        try { if (v.respondsToSelector_("isHidden")) info += " hidden=" + !!v.isHidden(); } catch (e) {}
+        try { if (v.respondsToSelector_("window")) info += " win=" + classNameOf(v.window()); } catch (e) {}
+        for (const p of ["backgroundLuminance", "backgroundLuminanceLevel", "style", "isPaused", "color"]) {
+          try {
+            if (v.respondsToSelector_(p)) info += " " + p + "=" + safeStr(v.call(p));
+          } catch (e) {}
+        }
+        log("[ArcProbe]   " + vName + " " + info);
       }
-    }
-  } catch (e) { log("[ArcProbe] LIVE homeHardwareButton ERR " + e); }
+    } catch (e) { log("[ArcProbe] LIVE views(" + vName + ") ERR " + e); }
+  }
 
+  // 2) MTLumaDodgePillSettings default/shared settings check
   try {
-    let mw = null;
-    if (app && app.respondsToSelector_("mainWorkspace")) mw = app.mainWorkspace();
-    if (!mw) {
-      const MW = cls("SBMainWorkspace");
-      if (MW && MW.respondsToSelector_("sharedInstance")) mw = MW.sharedInstance();
+    const Dom = cls("MTLumaDodgePillDomain");
+    if (Dom && Dom.respondsToSelector_("rootSettings")) {
+      const rs = Dom.rootSettings();
+      log("[ArcProbe] LIVE MTLumaDodgePillDomain.rootSettings=" + classNameOf(rs));
     }
-    log("[ArcProbe] LIVE mainWorkspace=" + classNameOf(mw));
-    if (mw) {
-      const checks = ["createRequestWithOptions:", "executeTransitionRequest:",
-                      "currentTransaction", "transientOverlayPresentationManager"];
-      const res = checks.map(s => s + "=" + (mw.respondsToSelector_(s) ? "Y" : "N"));
-      log("[ArcProbe] LIVE mainWorkspace sels: " + res.join(" "));
+    const Set = cls("MTLumaDodgePillSettings");
+    if (Set && Set.respondsToSelector_("sharedInstance")) {
+      const ss = Set.sharedInstance();
+      log("[ArcProbe] LIVE MTLumaDodgePillSettings.sharedInstance=" + classNameOf(ss));
     }
-  } catch (e) { log("[ArcProbe] LIVE mainWorkspace ERR " + e); }
+  } catch (e) { log("[ArcProbe] LIVE MTLumaDodgePillSettings ERR " + e); }
 
-  // 2) SBAppLayout +homeScreenAppLayout & SBHomeScreenEntity
-  try {
-    const AL = cls("SBAppLayout");
-    if (AL && AL.respondsToSelector_("homeScreenAppLayout")) {
-      const hsl = AL.homeScreenAppLayout();
-      log("[ArcProbe] LIVE SBAppLayout.homeScreenAppLayout=" + classNameOf(hsl) + " desc=" + safeStr(hsl).slice(0, 80));
-    } else {
-      log("[ArcProbe] LIVE SBAppLayout.homeScreenAppLayout: missing");
-    }
-  } catch (e) { log("[ArcProbe] LIVE homeScreenAppLayout ERR " + e); }
-
-  try {
-    const HSE = cls("SBHomeScreenEntity");
-    if (HSE) {
-      const hasEntity = HSE.respondsToSelector_("entity");
-      const ent = hasEntity ? HSE.entity() : null;
-      log("[ArcProbe] LIVE SBHomeScreenEntity +entity=" + hasEntity + " -> " + classNameOf(ent));
-    }
-  } catch (e) { log("[ArcProbe] LIVE SBHomeScreenEntity ERR " + e); }
-
-  // 3) SBUIController & AXSpringBoardServer & SBIconController live singletons
-  try {
-    const UIC = cls("SBUIController");
-    if (UIC) {
-      let ui = null;
-      if (UIC.respondsToSelector_("sharedInstanceIfExists")) ui = UIC.sharedInstanceIfExists();
-      else if (UIC.respondsToSelector_("sharedInstance")) ui = UIC.sharedInstance();
-      log("[ArcProbe] LIVE SBUIController=" + classNameOf(ui));
-      if (ui) {
-        log("[ArcProbe] LIVE SBUIController home hits:",
-            extractKeywordHits(methodList(ui), ["home", "menu", "single", "press", "dismiss"], 25).join(" | "));
+  // 3) Wallpaper & HomeScreen legibility
+  for (const wCls of ["SBWallpaperController", "PBUIWallpaperController"]) {
+    try {
+      const W = cls(wCls);
+      if (W && W.respondsToSelector_("sharedInstance")) {
+        const wc = W.sharedInstance();
+        let line = "LIVE " + wCls + "=" + classNameOf(wc);
+        if (wc) {
+          if (wc.respondsToSelector_("activeVariant")) line += " activeVariant=" + safeStr(wc.activeVariant());
+          for (const v of [0, 1]) {
+            if (wc.respondsToSelector_("legibilitySettingsForVariant:")) {
+              const ls = wc.legibilitySettingsForVariant_(v);
+              const st = (ls && ls.respondsToSelector_("style")) ? safeStr(ls.style()) : "nil";
+              line += " leg[" + v + "].style=" + st;
+            }
+          }
+        }
+        log("[ArcProbe] " + line);
       }
-    }
-  } catch (e) { log("[ArcProbe] LIVE SBUIController ERR " + e); }
+    } catch (e) { log("[ArcProbe] LIVE " + wCls + " ERR " + e); }
+  }
 
-  try {
-    const AX = cls("AXSpringBoardServer");
-    if (AX && AX.respondsToSelector_("server")) {
-      const srv = AX.server();
-      log("[ArcProbe] LIVE AXSpringBoardServer.server=" + classNameOf(srv));
-      if (srv) {
-        log("[ArcProbe] LIVE AX server hits:",
-            extractKeywordHits(methodList(srv), ["home", "press", "button", "switcher", "scroll", "action", "go"], 25).join(" | "));
-      }
-    }
-  } catch (e) { log("[ArcProbe] LIVE AXSpringBoardServer ERR " + e); }
-
-  // 4) activeDisplayWindowScene: homeScreenController, switcherController, statusBarManager, lastInteractedScene
+  // 4) activeDisplayWindowScene: homeScreenController, statusBarManager, lastInteractedScene, traitCollection
   let activeSc = null;
   try {
     if (app && app.respondsToSelector_("windowSceneManager")) {
       const mgr = app.windowSceneManager();
       if (mgr && mgr.respondsToSelector_("activeDisplayWindowScene")) {
         activeSc = mgr.activeDisplayWindowScene();
-        log("[ArcProbe] LIVE activeDisplayWindowScene=" + classNameOf(activeSc));
       }
     }
-  } catch (e) { log("[ArcProbe] LIVE activeDisplayWindowScene ERR " + e); }
+  } catch (e) {}
 
   if (activeSc) {
     try {
+      if (activeSc.respondsToSelector_("traitCollection")) {
+        const tc = activeSc.traitCollection();
+        const uis = (tc && tc.respondsToSelector_("userInterfaceStyle")) ? safeStr(tc.userInterfaceStyle()) : "?";
+        log("[ArcProbe] LIVE activeScene.traitCollection.userInterfaceStyle=" + uis);
+      }
+    } catch (e) {}
+
+    try {
       if (activeSc.respondsToSelector_("homeScreenController")) {
         const hsc = activeSc.homeScreenController();
-        log("[ArcProbe] LIVE scene.homeScreenController=" + classNameOf(hsc));
+        let info = "LIVE hsc=" + classNameOf(hsc);
         if (hsc) {
-          log("[ArcProbe] LIVE hsc hits:",
-              extractKeywordHits(methodList(hsc), ["home", "present", "dismiss", "activate", "return", "transition", "show", "root", "icon", "page", "workspace"], 30).join(" | "));
-        }
-      }
-    } catch (e) { log("[ArcProbe] LIVE homeScreenController ERR " + e); }
-
-    try {
-      if (activeSc.respondsToSelector_("switcherController")) {
-        const sw = activeSc.switcherController();
-        let vis = "?";
-        if (sw && sw.respondsToSelector_("isMainSwitcherVisible")) vis = safeStr(sw.isMainSwitcherVisible());
-        let ls = null;
-        if (sw && sw.respondsToSelector_("layoutState")) ls = sw.layoutState();
-        log("[ArcProbe] LIVE scene.switcherController=" + classNameOf(sw) + " visible=" + vis + " layoutState=" + classNameOf(ls));
-        if (sw) {
-          log("[ArcProbe] LIVE sw home/transition hits:",
-              extractKeywordHits(methodList(sw), ["home", "activate", "dismiss", "transition", "perform", "handle", "button", "request", "toggle", "layout"], 30).join(" | "));
-        }
-      }
-    } catch (e) { log("[ArcProbe] LIVE switcherController ERR " + e); }
-
-    try {
-      if (activeSc.respondsToSelector_("statusBarManager")) {
-        const sbm = activeSc.statusBarManager();
-        log("[ArcProbe] LIVE scene.statusBarManager=" + classNameOf(sbm));
-        if (sbm) {
-          log("[ArcProbe] LIVE sbm hits:",
-              extractKeywordHits(methodList(sbm), ["tap", "touch", "scroll", "status", "window", "bar", "handle", "action"], 25).join(" | "));
-          for (const prop of ["statusBarWindow", "statusBar", "reusePool", "assertionManager"]) {
+          for (const p of ["legibilitySettings", "homeScreenViewController", "rootViewController"]) {
             try {
-              if (sbm.respondsToSelector_(prop)) {
-                const v = sbm.call(prop);
-                log("[ArcProbe] LIVE sbm." + prop + " -> " + classNameOf(v));
+              if (hsc.respondsToSelector_(p)) {
+                const obj = hsc.call(p);
+                info += " " + p + "=" + classNameOf(obj);
+                if (obj && obj.respondsToSelector_("legibilitySettings")) {
+                  const ls = obj.legibilitySettings();
+                  const st = (ls && ls.respondsToSelector_("style")) ? safeStr(ls.style()) : "nil";
+                  info += "(leg.style=" + st + ")";
+                } else if (p === "legibilitySettings" && obj && obj.respondsToSelector_("style")) {
+                  info += "(style=" + safeStr(obj.style()) + ")";
+                }
               }
             } catch (e) {}
           }
         }
+        log("[ArcProbe] " + info);
       }
-    } catch (e) { log("[ArcProbe] LIVE statusBarManager ERR " + e); }
+    } catch (e) { log("[ArcProbe] LIVE hsc legibility ERR " + e); }
+
+    try {
+      if (activeSc.respondsToSelector_("statusBarManager")) {
+        const sbm = activeSc.statusBarManager();
+        let info = "LIVE sbm=" + classNameOf(sbm);
+        for (const p of ["leadingStatusBarStyleRequest", "trailingStatusBarStyleRequest"]) {
+          try {
+            if (sbm && sbm.respondsToSelector_(p)) {
+              const req = sbm.call(p);
+              info += " " + p + "=" + safeStr(req).slice(0, 70);
+            }
+          } catch (e) {}
+        }
+        log("[ArcProbe] " + info);
+      }
+    } catch (e) { log("[ArcProbe] LIVE sbm style ERR " + e); }
 
     try {
       if (activeSc.respondsToSelector_("lastInteractedScene")) {
         const lis = activeSc.lastInteractedScene();
-        let sid = "?", act = "?", fg = "?", proc = "?";
+        let info = "LIVE lastInteractedScene=" + classNameOf(lis);
         if (lis) {
-          if (lis.respondsToSelector_("identifier")) sid = safeStr(lis.identifier());
-          if (lis.respondsToSelector_("isActive")) act = safeStr(!!lis.isActive());
           if (lis.respondsToSelector_("clientProcess")) {
             const p = lis.clientProcess();
-            if (p && p.respondsToSelector_("bundleIdentifier")) proc = safeStr(p.bundleIdentifier());
+            if (p && p.respondsToSelector_("bundleIdentifier")) info += " proc=" + safeStr(p.bundleIdentifier());
           }
           if (lis.respondsToSelector_("settings")) {
             const st = lis.settings();
-            if (st && st.respondsToSelector_("isForeground")) fg = safeStr(!!st.isForeground());
+            info += " settings=" + classNameOf(st);
+            if (st && st.respondsToSelector_("userInterfaceStyle")) info += " uiStyle=" + safeStr(st.userInterfaceStyle());
+            if (st && st.respondsToSelector_("isForeground")) info += " fg=" + !!st.isForeground();
+          }
+          if (lis.respondsToSelector_("clientSettings")) {
+            const cs = lis.clientSettings();
+            info += " clientSettings=" + classNameOf(cs);
+            if (cs && cs.respondsToSelector_("statusBarStyle")) info += " sbStyle=" + safeStr(cs.statusBarStyle());
+            if (cs && cs.respondsToSelector_("backgroundStyle")) info += " bgStyle=" + safeStr(cs.backgroundStyle());
+            if (cs && cs.respondsToSelector_("homeIndicatorAutoHidden")) info += " hiAutoHide=" + !!cs.homeIndicatorAutoHidden();
           }
         }
-        const canSend = lis ? !!lis.respondsToSelector_("sendActions:") : false;
-        const canSafeSend = lis ? !!lis.respondsToSelector_("pui_safelySendActions:outError:") : false;
-        log("[ArcProbe] LIVE lastInteractedScene=" + classNameOf(lis) +
-            " id=" + sid + " proc=" + proc + " active=" + act + " fg=" + fg +
-            " sendActions=" + canSend + " puiSafeSend=" + canSafeSend);
+        log("[ArcProbe] " + info);
       }
     } catch (e) { log("[ArcProbe] LIVE lastInteractedScene ERR " + e); }
   }
+
+  // 5) UIScreen traitCollection & SpringBoard isShowingHomescreen
+  try {
+    const scr = cls("UIScreen").mainScreen();
+    const tc = scr && scr.respondsToSelector_("traitCollection") ? scr.traitCollection() : null;
+    const uis = tc && tc.respondsToSelector_("userInterfaceStyle") ? safeStr(tc.userInterfaceStyle()) : "?";
+    const onHome = app && app.respondsToSelector_("isShowingHomescreen") ? !!app.isShowingHomescreen() : "?";
+    log("[ArcProbe] LIVE UIScreen.uiStyle=" + uis + " isShowingHomescreen=" + onHome);
+  } catch (e) {}
 }
 
-log("[ArcProbe] ==== start 1.3 ====", device.model, "iOS", device.system,
+log("[ArcProbe] ==== start 1.4 ====", device.model, "iOS", device.system,
     device.width + "x" + device.height, "scale", device.scale, "duo", device.duo);
 let totalOk = 0, totalMiss = 0;
 for (const t of TARGETS) {
@@ -367,5 +329,5 @@ for (const t of TARGETS) {
   totalOk += r.ok; totalMiss += r.miss;
 }
 probeLiveInstances();
-log("[ArcProbe] ==== done 1.3 ==== ok=" + totalOk, "miss=" + totalMiss);
+log("[ArcProbe] ==== done 1.4 ==== ok=" + totalOk, "miss=" + totalMiss);
 log("[ArcProbe] Copy every [ArcProbe] line from the end of the log and send it back.");

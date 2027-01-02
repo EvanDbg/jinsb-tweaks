@@ -5,12 +5,12 @@
   {
    "id": "com.evan.arcprobe",
    "name": "ArcProbe",
-   "version": "1.3",
+   "version": "1.4",
    "author": "Evan",
-   "description": "Read-only round 4: Face ID Home return paths (SBHomeButtonPressHandler, SBHomeScreenController, SBAppLayout, SBMainWorkspaceTransitionRequest, AXSpringBoardServer) and status-bar tap verification.",
+   "description": "Read-only round 5: background brightness / luminance sampling diagnostics (_UILumaTrackingBackdropView, MTLumaDodgePillView, SBHomeGrabberView, Wallpaper legibility, FBScene userInterfaceStyle & statusBarStyle).",
    "section": "Diagnostics",
-   "file": "packages/com.evan.arcprobe-1.3.json",
-   "sha256": "1122bb1c407a12ed7f6704e6b9b20657abc5964c7eca08cd8f9a241af9b892d5"
+   "file": "packages/com.evan.arcprobe-1.4.json",
+   "sha256": "d9774b0c0256960dba79a93e32544f292a98bd81b3c76514ab00caedf09f6ae4"
   },
   {
    "id": "com.evan.arctest",

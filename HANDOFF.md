@@ -20,7 +20,7 @@
 - 仓库：https://github.com/EvanDbg/jinsb-tweaks （公开，main 分支，GitHub Pages 已开）
 - 源地址（jinsb → Sources 添加）：https://evandbg.github.io/jinsb-tweaks/
 - 源里三个插件：
-  - **ArcProbe 1.3**：只读探查第四轮（Face ID 返回主屏幕 Home 路径：`SBHomeButtonPressHandler` / `SBHomeScreenController` / `SBAppLayout` / `SBMainWorkspaceTransitionRequest` / `AXSpringBoardServer`，以及状态栏回顶 `UIStatusBarTapAction` 与 `statusBarManager` 核查）
+  - **ArcProbe 1.4**：只读探查第五轮（背景明暗自适应：`_UILumaTrackingBackdropView` / `MTLumaDodgePillView` / `SBHomeGrabberView` GPU 区域亮度、`SBWallpaperController` / `PBUIWallpaperController` / `_UILegibilitySettings`、前景 `FBScene` `userInterfaceStyle` & `statusBarStyle`）
   - **ArcTest 0.2**：JS 可行性原型，已证明全链通，可留作参考
   - **CornerMenu 0.13**：正式版当前版本（基于 ArcProbe 1.3 实测修复 Face ID 返回主屏幕 Home：主路径 `SpringBoard.homeButtonPressHandler.handleHomeButtonSinglePressUpForWindowScene:` + 无 Block `SBMainWorkspace` / `SBHomeScreenEntity` 兜底；已真机验证「回顶部」与「上个App」好用）
 
