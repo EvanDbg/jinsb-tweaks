@@ -1,9 +1,9 @@
 {
   "id": "com.evan.cornermenu",
   "name": "CornerMenu",
-  "version": "0.11",
+  "version": "0.12",
   "author": "Evan",
-  "description": "Liquid-glass corner arc menu (0.11: freeze-free floating reorder & dynamic multi-app panel without UITableView/makeKeyAndVisible).",
+  "description": "Liquid-glass corner arc menu (0.12: add native status-bar Scroll-to-Top button + fix Home & PrevApp using iOS 27.0.1 probed APIs).",
   "section": "Tweaks",
   "prefs": [
     {
@@ -99,6 +99,12 @@
     {
       "key": "btn_home",
       "title": "显示：Home",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_scrolltop",
+      "title": "显示：回顶部（模拟点状态栏）",
       "kind": "switch",
       "default": true
     },

@@ -1,16 +1,16 @@
-// CornerMenu 0.11 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Improvements in 0.11:
-//   - Fix manager panel freeze completely:
-//     * Match ClipLog's proven iOS 27 UIWindow setup (level 1101, card-sized window,
-//       NO setRootViewController_, NO makeKeyAndVisible())
-//     * Replace UITableView editing mode with pure UIScrollView + UIView rows using
-//       only fast void (v24@0:8@16) callbacks
-//     * Smooth drag-to-reorder on each row's ≡ grip handle + 1-tap ↑/↓ buttons
-//     * Dynamic unlimited custom apps via 1-tap clipboard paste in panel OR auto-append
-//       from jinsb Settings native text field (zero SpringBoard keyboard lockups)
+// CornerMenu 0.12 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Improvements in 0.12 (based on ArcProbe 1.2 iOS 27.0.1 live diagnostics):
+//   - New "回顶部" (scrolltop) button: sends native UIStatusBarTapAction(type=0)
+//     to the foreground app's FBScene (via activeDisplayWindowScene.lastInteractedScene
+//     or FBSceneManager.sceneWithIdentifier:) — smooth native scroll-to-top in any app
+//   - Fix Home button: uses activeDisplayWindowScene.switcherController.handleHomeButtonPress
+//     (fallback: homeHardwareButton.buttonActions.performSinglePressUpActions)
+//   - Fix PrevApp: detects home screen via isShowingHomescreen & foreground app via
+//     lastInteractedScene.clientProcess.bundleIdentifier (skipping current app cleanly)
 
 const ACTIONS = [
   { id: "home",       symbol: "house.fill",           name: "Home" },
+  { id: "scrolltop",  symbol: "arrow.up.to.line",     name: "回顶部" },
   { id: "lock",       symbol: "lock.fill",            name: "锁屏" },
   { id: "cc",         symbol: "switch.2",             name: "控制中心" },
   { id: "nc",         symbol: "bell.fill",            name: "通知" },
@@ -1027,41 +1027,153 @@ function launchApp(bundleId) {
     .openApplicationWithBundleID_(bundleId);
 }
 
-function goHome() {
-  const app = sb();
+function sceneBundleID(fbScene) {
+  if (!fbScene) return "";
   try {
-    const UIC = cls("SBUIController");
-    if (UIC) {
-      const ui = (UIC.respondsToSelector_("sharedInstanceIfExists") ? UIC.sharedInstanceIfExists() : null)
-        || (UIC.respondsToSelector_("sharedInstance") ? UIC.sharedInstance() : null);
-      if (ui) {
-        if (ui.respondsToSelector_("handleHomeButtonSinglePressUp")) {
-          const ok = ui.handleHomeButtonSinglePressUp();
-          log("[CornerMenu] home via SBUIController.handleHomeButtonSinglePressUp -> " + ok);
-          if (ok) return;
-        }
-        if (ui.respondsToSelector_("clickedMenuButton")) {
-          const ok = ui.clickedMenuButton();
-          log("[CornerMenu] home via SBUIController.clickedMenuButton -> " + ok);
-          if (ok) return;
+    if (fbScene.respondsToSelector_("clientProcess")) {
+      const proc = fbScene.clientProcess();
+      if (proc && proc.respondsToSelector_("bundleIdentifier")) {
+        return String(proc.bundleIdentifier() || "");
+      }
+    }
+  } catch (e) {}
+  try {
+    if (fbScene.respondsToSelector_("identifier")) {
+      const sid = String(fbScene.identifier() || "");
+      const m = sid.match(/^sceneID:([^-]+)-/);
+      if (m) return m[1];
+    }
+  } catch (e) {}
+  return "";
+}
+
+function findForegroundFBScene() {
+  // 1) Primary: SBWindowScene.lastInteractedScene (confirmed alive on iOS 27.0.1)
+  try {
+    const sc = activeScene();
+    if (sc && sc.respondsToSelector_("lastInteractedScene")) {
+      const fs = sc.lastInteractedScene();
+      if (fs && fs.respondsToSelector_("sendActions:")) {
+        const bid = sceneBundleID(fs);
+        if (bid && bid !== "com.apple.springboard") {
+          return { scene: fs, via: "lastInteractedScene", bid };
         }
       }
     }
-  } catch (e) {
-    log("[CornerMenu] home SBUIController err: " + e);
+  } catch (e) {}
+
+  const FSM = cls("FBSceneManager");
+  const sm = (FSM && FSM.respondsToSelector_("sharedInstance")) ? FSM.sharedInstance() : null;
+  if (!sm || !sm.respondsToSelector_("sceneWithIdentifier:")) return null;
+
+  // 2) Secondary: SBMainSwitcherControllerCoordinator.recentAppLayouts -> uniqueIdentifier
+  try {
+    const Coord = cls("SBMainSwitcherControllerCoordinator");
+    const coord = (Coord && Coord.respondsToSelector_("sharedInstanceIfExists"))
+      ? Coord.sharedInstanceIfExists()
+      : ((Coord && Coord.respondsToSelector_("sharedInstance")) ? Coord.sharedInstance() : null);
+    if (coord && coord.respondsToSelector_("recentAppLayouts")) {
+      for (const lay of toJSArray(coord.recentAppLayouts())) {
+        if (!lay || !lay.respondsToSelector_("allItems")) continue;
+        for (const item of toJSArray(lay.allItems())) {
+          const uid = item && item.respondsToSelector_("uniqueIdentifier") ? String(item.uniqueIdentifier() || "") : "";
+          const bid = item && item.respondsToSelector_("bundleIdentifier") ? String(item.bundleIdentifier() || "") : "";
+          if (!uid || bid === "com.apple.springboard") continue;
+          const fs = sm.sceneWithIdentifier_(uid);
+          if (fs && fs.respondsToSelector_("sendActions:")) {
+            let isFg = true;
+            try {
+              if (fs.respondsToSelector_("settings")) {
+                const st = fs.settings();
+                if (st && st.respondsToSelector_("isForeground")) isFg = !!st.isForeground();
+              }
+            } catch (e) {}
+            if (isFg) return { scene: fs, via: "switcher.recentAppLayouts", bid };
+          }
+        }
+      }
+    }
+  } catch (e) {}
+
+  // 3) Fallback: recentlyUsedBundleIDs[0] -> sceneID:<bundleId>-default
+  try {
+    const recents = collectRecentBundleIDs();
+    for (let i = 0; i < Math.min(recents.length, 3); i++) {
+      const bid = recents[i];
+      const fs = sm.sceneWithIdentifier_("sceneID:" + bid + "-default");
+      if (fs && fs.respondsToSelector_("sendActions:")) {
+        return { scene: fs, via: "recentDefaultScene", bid };
+      }
+    }
+  } catch (e) {}
+
+  return null;
+}
+
+function scrollToTop() {
+  const found = findForegroundFBScene();
+  if (!found || !found.scene) {
+    log("[CornerMenu] scrolltop: foreground FBScene not found");
+    return;
   }
+  const TapCls = cls("UIStatusBarTapAction");
+  if (!TapCls) {
+    log("[CornerMenu] scrolltop: UIStatusBarTapAction missing");
+    return;
+  }
+  let tapAction = null;
+  if (TapCls.instancesRespondToSelector_("initWithType:xPosition:")) {
+    tapAction = TapCls.alloc().initWithType_xPosition_(0, device.width * 0.5);
+  } else if (TapCls.instancesRespondToSelector_("initWithType:")) {
+    tapAction = TapCls.alloc().initWithType_(0);
+  }
+  if (!tapAction) {
+    log("[CornerMenu] scrolltop: failed to create UIStatusBarTapAction");
+    return;
+  }
+  const actions = cls("NSSet").setWithObject_(tapAction);
+  found.scene.sendActions_(actions);
+  log("[CornerMenu] scrolltop sent to " + found.bid + " via " + found.via);
+}
+
+function goHome() {
+  const app = sb();
+  // 1) Primary: activeDisplayWindowScene.switcherController.handleHomeButtonPress (verified iOS 27.0.1)
   try {
     const sc = activeScene();
     if (sc && sc.respondsToSelector_("switcherController")) {
       const sw = sc.switcherController();
-      if (sw && sw.respondsToSelector_("dismissSwitcherNoninteractively")) {
-        sw.dismissSwitcherNoninteractively();
+      if (sw && sw.respondsToSelector_("handleHomeButtonPress")) {
+        const ok = sw.handleHomeButtonPress();
+        log("[CornerMenu] home via switcherController.handleHomeButtonPress -> " + ok);
+        if (ok) return;
       }
     }
-  } catch (e) {}
+  } catch (e) {
+    log("[CornerMenu] home switcherController err: " + e);
+  }
+  // 2) Secondary: SpringBoard.homeHardwareButton.buttonActions.performSinglePressUpActions (verified iOS 27.0.1)
+  try {
+    if (app && app.respondsToSelector_("homeHardwareButton")) {
+      const hb = app.homeHardwareButton();
+      if (hb && hb.respondsToSelector_("buttonActions")) {
+        const ba = hb.buttonActions();
+        if (ba && ba.respondsToSelector_("performSinglePressUpActions")) {
+          ba.performSinglePressUpActions();
+          log("[CornerMenu] home via homeHardwareButton.buttonActions.performSinglePressUpActions");
+          return;
+        }
+      }
+    }
+  } catch (e) {
+    log("[CornerMenu] home homeHardwareButton err: " + e);
+  }
+  // 3) Fallback: _simulateHomeButtonPress if present
   if (app && app.respondsToSelector_("_simulateHomeButtonPress")) {
     app._simulateHomeButtonPress();
     log("[CornerMenu] home via _simulateHomeButtonPress");
+  } else {
+    log("[CornerMenu] home: no available handler");
   }
 }
 
@@ -1160,16 +1272,17 @@ function collectRecentBundleIDs() {
     seen[s] = true;
     out.push(s);
   };
+  // 1) SBMainSwitcherControllerCoordinator.recentAppLayouts (verified iOS 27.0.1)
   try {
-    const sc = activeScene();
-    const sw = (sc && sc.respondsToSelector_("switcherController")) ? sc.switcherController() : null;
-    if (sw) {
-      const layouts = sw.respondsToSelector_("recentAppLayouts")
-        ? toJSArray(sw.recentAppLayouts())
-        : (sw.respondsToSelector_("appLayouts") ? toJSArray(sw.appLayouts()) : []);
-      for (const lay of layouts) pushId(bundleIDFromAppLayout(lay));
+    const Coord = cls("SBMainSwitcherControllerCoordinator");
+    const coord = (Coord && Coord.respondsToSelector_("sharedInstanceIfExists"))
+      ? Coord.sharedInstanceIfExists()
+      : ((Coord && Coord.respondsToSelector_("sharedInstance")) ? Coord.sharedInstance() : null);
+    if (coord && coord.respondsToSelector_("recentAppLayouts")) {
+      for (const lay of toJSArray(coord.recentAppLayouts())) pushId(bundleIDFromAppLayout(lay));
     }
   } catch (e) {}
+  // 2) SBApplicationController.recentlyUsedBundleIDs (verified iOS 27.0.1, returns NSArray)
   try {
     const ac = cls("SBApplicationController").sharedInstance();
     if (ac && ac.respondsToSelector_("recentlyUsedBundleIDs")) {
@@ -1181,19 +1294,38 @@ function collectRecentBundleIDs() {
 
 function switchPreviousApp() {
   const list = collectRecentBundleIDs();
-  let front = null;
+  if (!list.length) { log("[CornerMenu] prevapp: empty recent list"); return; }
+
+  let onHome = false;
   try {
-    const fApp = sb()._accessibilityFrontMostApplication();
-    if (fApp && fApp.respondsToSelector_("bundleIdentifier")) {
-      front = String(fApp.bundleIdentifier() || "");
+    if (sb().respondsToSelector_("isShowingHomescreen")) {
+      onHome = !!sb().isShowingHomescreen();
     }
   } catch (e) {}
-  let pick = list[0] || null;
-  if (front) {
-    const alt = list.find(x => x !== front);
-    if (alt) pick = alt;
+
+  let front = null;
+  if (!onHome) {
+    try {
+      const sc = activeScene();
+      if (sc && sc.respondsToSelector_("lastInteractedScene")) {
+        const bid = sceneBundleID(sc.lastInteractedScene());
+        if (bid && bid !== "com.apple.springboard") front = bid;
+      }
+    } catch (e) {}
   }
-  log("[CornerMenu] prevapp front=" + front + " list=" + JSON.stringify(list.slice(0, 5)) + " pick=" + pick);
+
+  let pick = list[0];
+  if (!onHome) {
+    if (front) {
+      const alt = list.find(x => x !== front);
+      if (alt) pick = alt;
+    } else if (list.length > 1) {
+      // Inside an app: list[0] is the current app, so list[1] is the previous app
+      pick = list[1];
+    }
+  }
+  log("[CornerMenu] prevapp onHome=" + onHome + " front=" + front +
+      " list=" + JSON.stringify(list.slice(0, 4)) + " pick=" + pick);
   if (pick) launchApp(pick);
 }
 
@@ -1204,11 +1336,13 @@ function runAction(id) {
     after(0.05, () => step("open manager", () => openManager()));
     return;
   }
-  after(0.02, () => {
+  const delay = id === "scrolltop" ? 0.05 : 0.02;
+  after(delay, () => {
     step("action " + id, () => {
       if (id.startsWith("app:")) { launchApp(id.slice(4)); return; }
       switch (id) {
         case "home": goHome(); break;
+        case "scrolltop": scrollToTop(); break;
         case "lock": sb()._simulateLockButtonPress(); break;
         case "screenshot": sb().takeScreenshot(); break;
         case "siri": sb()._toggleSiriWithSourceIfPossible_(0); break;
@@ -1875,7 +2009,7 @@ function setup() {
   isEnabled = true;
   loggedGlass = false;
   loggedAnim = false;
-  log("[CornerMenu] ==== setup 0.11 ====");
+  log("[CornerMenu] ==== setup 0.12 ====");
 
   let actionSel = "viewWillAppear:";
   if (typeof newClass === "function") {
@@ -1930,7 +2064,7 @@ function setup() {
   initHaptics();
   buildButtons();
   openMenu(true);
-  log("[CornerMenu] ==== ready 0.11: trigger=" + triggerPos() + " apps=" + userConfig.apps.length + " ====");
+  log("[CornerMenu] ==== ready 0.12: trigger=" + triggerPos() + " apps=" + userConfig.apps.length + " ====");
 }
 
 function teardown() {

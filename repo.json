@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.11",
+   "version": "0.12",
    "author": "Evan",
-   "description": "Liquid-glass corner arc menu (0.11: freeze-free floating reorder & dynamic multi-app panel without UITableView/makeKeyAndVisible).",
+   "description": "Liquid-glass corner arc menu (0.12: add native status-bar Scroll-to-Top button + fix Home & PrevApp using iOS 27.0.1 probed APIs).",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.11.json",
-   "sha256": "7a7032045e53b482010a07061633bcf9e08fd721af74e39662a5ff7bbbc32e6b"
+   "file": "packages/com.evan.cornermenu-0.12.json",
+   "sha256": "33910644024e860af8deecdc3d34de8a2d2917810a9d8eda832451d86adf9eaf"
   }
  ]
 }
