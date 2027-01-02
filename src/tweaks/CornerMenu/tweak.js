@@ -1,12 +1,11 @@
-// CornerMenu 0.15 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Improvements in 0.15:
-//   - Fix touch-blocking bug after menu dismissal: lumaWin now stays hidden (hidden=true,
-//     paused=true) at all times when the menu is closed, eliminating cross-process hit-test
-//     interception in the menu popup area.
-//   - On-demand GPU luma sampling: openMenu applies an instant initial adaptive theme
-//     (Home legibility / FBScene statusBarStyle / userInterfaceStyle), briefly arms lumaWin
-//     strictly during the open gesture to live-refine from real GPU pixel luma, and
-//     synchronously hides & pauses lumaWin on line 1 of closeMenu().
+// CornerMenu 0.16 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Improvements in 0.16:
+//   - Long-press corner Exit button (default 0.5s, configurable in prefs) to pop up
+//     Layer 2: up to 5 recent apps excluding configured custom apps & current foreground app.
+//   - Plan A layered visuals: Layer 1 smoothly recedes inward, scales down & dims to 0.22
+//     while the 5 same-sized recent app buttons spring into focus on the primary outer arc;
+//     long-pressing Exit again toggles back to Layer 1, releasing on Exit closes cleanly.
+//   - Preserves 0.15 zero-touch-blocking on-demand GPU adaptive liquid glass.
 
 const ACTIONS = [
   { id: "home",       symbol: "house.fill",           name: "Home" },
@@ -42,7 +41,18 @@ let animGen = 0;        // generation counter to guard delayed hide timers
 let ringSplitDist = 0;  // radial threshold between inner & outer ring (0 = single ring)
 let arcCX = 392;        // exact geometric center X of both exit button & arc(s)
 let arcCY = 896;        // exact geometric center Y of both exit button & arc(s)
+let outerArcR = 260;    // resolved safe outer arc radius shared with Layer 2 recent apps
 let loggedGlass = false, loggedAnim = false;
+
+// Layer 2 (Recent 5 unlisted apps via long-pressing Exit button)
+let activeLayer = 0;       // 0 = primary menu, 1 = recent 5 apps overlay
+let recentButtons = [];    // [{ id: "app:...", bundle, name }]
+let recentItems = [];      // rendered Layer 2 button items
+let holdGen = 0;           // generation counter for cancelling exit long-press timers
+let holdArmed = false;
+let holdCharging = false;
+let isPreviewActive = false;
+let nameCache = {};        // bundleId -> localized display name
 
 // Real-time menu-region GPU luminance sensor state (auto-adaptive glass)
 let lumaWin = null, lumaView = null;
@@ -106,8 +116,10 @@ function initColors() {
     borderDim:       rgba(1.0, 1.0, 1.0, 0.34),
     borderSelected:  rgba(1.0, 1.0, 1.0, 0.94),
     borderExitSel:   rgba(1.0, 0.82, 0.84, 0.96),
+    borderHoldRing:  rgba(0.54, 0.82, 1.0, 0.98),
     shadowSelected:  rgba(0.40, 0.78, 1.0, 1.0),
     shadowExitSel:   rgba(1.0, 0.30, 0.36, 1.0),
+    shadowHoldRing:  rgba(0.42, 0.74, 1.0, 1.0),
     topSheen:        rgba(1.0, 1.0, 1.0, 0.09),
     topSheenDark:    rgba(1.0, 1.0, 1.0, 0.06),
     topSheenLight:   rgba(1.0, 1.0, 1.0, 0.16),
@@ -133,7 +145,13 @@ function triggerPos()  { return pref("triggerPos") || "右下角"; }
 function glassStyle()  { return pref("glassStyle") || "自动自适应"; }
 function animStyle()   { return pref("animStyle") || "弹簧"; }
 function layoutMode()  { return pref("layoutMode") || "自动双弧"; }
-function showExitBtn() { return pref("showExitBtn") !== false; }
+function showExitBtn()       { return pref("showExitBtn") !== false; }
+function enableRecentLayer() { return pref("enableRecentLayer") !== false; }
+function recentHoldSec() {
+  const v = Number(pref("recentHoldSec"));
+  if (!isFinite(v) || v <= 0) return 0.5;
+  return Math.max(0.25, Math.min(v, 1.2));
+}
 function hapticLevel() {
   const v = pref("haptic") || "适中";
   if (v === "关闭") return 0;
@@ -595,7 +613,7 @@ function enabledButtons() {
   return list.length ? list : [ACTION_MAP.home, ACTION_MAP.manage];
 }
 
-// ---------- App Icon Cache ----------
+// ---------- App Icon & Display Name Cache ----------
 function getAppIcon(bundleId) {
   if (!bundleId) return null;
   if (iconCache[bundleId] !== undefined) return iconCache[bundleId];
@@ -605,6 +623,67 @@ function getAppIcon(bundleId) {
   } catch (e) {}
   iconCache[bundleId] = img || null;
   return iconCache[bundleId];
+}
+
+function getAppDisplayName(bundleId) {
+  if (!bundleId) return "";
+  if (nameCache[bundleId]) return nameCache[bundleId];
+  const name = resolveAppName(bundleId, "");
+  nameCache[bundleId] = name;
+  return name;
+}
+
+function collectRecentUnlistedApps(limit) {
+  const maxN = limit || 5;
+  const raw = collectRecentBundleIDs();
+  if (!raw.length) return [];
+
+  const excluded = { "com.apple.springboard": true };
+  if (userConfig && Array.isArray(userConfig.apps)) {
+    for (const a of userConfig.apps) {
+      if (a && a.bundle) excluded[String(a.bundle).trim()] = true;
+    }
+  }
+
+  let onHome = false;
+  try {
+    if (sb().respondsToSelector_("isShowingHomescreen")) {
+      onHome = !!sb().isShowingHomescreen();
+    }
+  } catch (e) {}
+
+  let front = null;
+  if (!onHome) {
+    try {
+      const sc = activeScene();
+      if (sc && sc.respondsToSelector_("lastInteractedScene")) {
+        const bid = sceneBundleID(sc.lastInteractedScene());
+        if (bid && bid !== "com.apple.springboard") front = bid;
+      }
+    } catch (e) {}
+    if (!front) {
+      try {
+        if (sb().respondsToSelector_("_accessibilityFrontMostApplication")) {
+          const fa = sb()._accessibilityFrontMostApplication();
+          if (fa && fa.respondsToSelector_("bundleIdentifier")) {
+            const fbid = fa.bundleIdentifier();
+            if (fbid) front = String(fbid);
+          }
+        }
+      } catch (e) {}
+    }
+    if (front) excluded[front] = true;
+  }
+
+  const out = [];
+  for (const bid of raw) {
+    const s = String(bid || "").trim();
+    if (!s || excluded[s]) continue;
+    excluded[s] = true;
+    out.push({ id: "app:" + s, bundle: s, name: getAppDisplayName(s) });
+    if (out.length >= maxN) break;
+  }
+  return out;
 }
 
 // ---------- Freeze-Free Native Visual Manager (ClipLog-Style Window + UIScrollView) ----------
@@ -1589,8 +1668,17 @@ function syncLumaSensor() {
 
 function refreshAllButtonVisuals() {
   const anySel = (highlighted >= 0) || (highlighted === EXIT_IDX);
-  for (let i = 0; i < btnItems.length; i++) {
-    applyButtonVisual(btnItems[i], i === highlighted, anySel, false);
+  if (activeLayer === 1) {
+    for (let i = 0; i < recentItems.length; i++) {
+      applyButtonVisual(recentItems[i], i === highlighted, anySel, false);
+    }
+    for (let i = 0; i < btnItems.length; i++) {
+      applyDimmedLayer1Visual(btnItems[i]);
+    }
+  } else {
+    for (let i = 0; i < btnItems.length; i++) {
+      applyButtonVisual(btnItems[i], i === highlighted, anySel, false);
+    }
   }
   if (exitItem) {
     applyButtonVisual(exitItem, highlighted === EXIT_IDX, anySel, false);
@@ -1775,6 +1863,7 @@ function applyThemeToAllItems(mode) {
   };
 
   for (const item of btnItems) updateItem(item);
+  for (const item of recentItems) updateItem(item);
   if (exitItem) updateItem(exitItem);
 }
 
@@ -1943,6 +2032,7 @@ function computeSlots() {
   const maxSafeR = Math.max(120, Math.min(arcCX - pads.right, arcCY - pads.bottom));
   const minSafeR = Math.max(S * 1.65, 92);
   const rOuter = Math.min(Math.max(R, minSafeR), maxSafeR);
+  outerArcR = rOuter;
 
   const outerArcLen = rOuter * (Math.PI / 2);
   const maxOnOuter  = Math.max(5, Math.floor(outerArcLen / (S * 1.05)) + 1);
@@ -1981,17 +2071,19 @@ function hitTest(locX, locY) {
   const dx = Math.max(arcCX - locX, 0);
   const dy = Math.max(arcCY - locY, 0);
   const dist = Math.hypot(dx, dy);
-  if (dist <= Math.max(DEADZONE, hitR * 0.9) || !btnItems.length) {
+  const activeArr = (activeLayer === 1) ? recentItems : btnItems;
+  if (dist <= Math.max(DEADZONE, hitR * 0.9) || !activeArr.length) {
     return exitItem ? EXIT_IDX : -1;
   }
 
   const fingerAng = Math.atan2(dy, dx);
-  const wantRing = (ringSplitDist > 0 && dist < ringSplitDist) ? 1 : 0;
+  const useDual = (activeLayer === 0 && ringSplitDist > 0);
+  const wantRing = (useDual && dist < ringSplitDist) ? 1 : 0;
 
   let bestIdx = -1, bestDiff = 999;
-  for (let i = 0; i < btnItems.length; i++) {
-    if (ringSplitDist > 0 && btnItems[i].ring !== wantRing) continue;
-    const diff = Math.abs(fingerAng - btnItems[i].ang);
+  for (let i = 0; i < activeArr.length; i++) {
+    if (useDual && activeArr[i].ring !== wantRing) continue;
+    const diff = Math.abs(fingerAng - activeArr[i].ang);
     if (diff < bestDiff) { bestDiff = diff; bestIdx = i; }
   }
   return bestIdx;
@@ -2133,9 +2225,261 @@ function buildButtons() {
       (exitItem ? " +exit@(" + arcCX + "," + arcCY + ")" : ""));
 }
 
+// ---------- Layer 2: Recent 5 Unlisted Apps Overlay (Plan A) ----------
+function applyDimmedLayer1Visual(item) {
+  if (!item) return;
+  const C = initColors();
+  item.isSelected = false;
+  try { item.fx.setEffect_(item.fxNormal); } catch (e) {}
+  item.glowAlpha = 0.0;
+  try { item.glow.setAlpha_(0.0); } catch (e) {}
+  try {
+    const fxLayer = item.fx.layer();
+    const cLayer  = item.container.layer();
+    fxLayer.setBorderWidth_(0.5);
+    fxLayer.setBorderColor_(C.borderDim.CGColor());
+    cLayer.setShadowColor_(C.black.CGColor());
+    cLayer.setShadowOpacity_(0.08);
+    cLayer.setShadowRadius_(6);
+    cLayer.setShadowOffset_([0, 2]);
+  } catch (e) {}
+}
+
+function clearRecentItemsNow() {
+  for (const item of recentItems) {
+    try { item.container.removeFromSuperview(); } catch (e) {}
+  }
+  recentItems = [];
+  recentButtons = [];
+}
+
+function cancelExitHold() {
+  holdGen++;
+  const wasCharging = holdCharging;
+  holdArmed = false;
+  holdCharging = false;
+  if (wasCharging && exitItem && menuIsOpen) {
+    const anySel = (highlighted >= 0) || (highlighted === EXIT_IDX);
+    applyButtonVisual(exitItem, highlighted === EXIT_IDX, anySel, true);
+  }
+}
+
+function applyExitHoldChargingVisual() {
+  if (!exitItem || !menuIsOpen) return;
+  const C = initColors();
+  try {
+    const fxLayer = exitItem.fx.layer();
+    const cLayer  = exitItem.container.layer();
+    fxLayer.setBorderWidth_(2.2);
+    fxLayer.setBorderColor_(C.borderHoldRing.CGColor());
+    cLayer.setShadowColor_(C.shadowHoldRing.CGColor());
+    cLayer.setShadowOpacity_(0.72);
+    cLayer.setShadowRadius_(18);
+    cLayer.setShadowOffset_([0, 0]);
+  } catch (e) {}
+  setItemMotion(exitItem, arcCX, arcCY, 1.30, 1.0, {
+    mass: 0.70, stiffness: 460, damping: 20, duration: 0.16, alphaDuration: 0.12,
+  });
+}
+
+function startExitHold() {
+  if (!menuIsOpen || isPreviewActive || !enableRecentLayer() || !exitItem) return;
+  if (highlighted !== EXIT_IDX || holdArmed) return;
+
+  holdGen++;
+  const myHoldGen = holdGen;
+  const myAnimGen = animGen;
+  const holdSec = recentHoldSec();
+  const chargeDelay = Math.min(0.15, holdSec * 0.35);
+  holdArmed = true;
+  holdCharging = false;
+
+  after(chargeDelay, () => {
+    if (myHoldGen !== holdGen || myAnimGen !== animGen || !menuIsOpen || highlighted !== EXIT_IDX) return;
+    holdCharging = true;
+    applyExitHoldChargingVisual();
+    try { if (hapticLevel() > 0 && haptics.light) haptics.light.impactOccurred(); } catch (e) {}
+  });
+
+  after(holdSec, () => {
+    if (myHoldGen !== holdGen || myAnimGen !== animGen || !menuIsOpen || highlighted !== EXIT_IDX) return;
+    holdArmed = false;
+    holdCharging = false;
+    if (activeLayer === 0) enterRecentLayer();
+    else exitRecentLayer();
+  });
+}
+
+function computeRecentAngles(count) {
+  if (count <= 0) return [];
+  if (count === 1) return [Math.PI / 4];
+  if (count === 2) return [Math.PI * 0.36, Math.PI * 0.14];
+  if (count === 3) return [Math.PI * 0.43, Math.PI * 0.25, Math.PI * 0.07];
+  const out = [];
+  for (let k = 0; k < count; k++) {
+    out.push((Math.PI / 2) * (1 - k / (count - 1)));
+  }
+  return out;
+}
+
+function enterRecentLayer() {
+  if (!win || !menuIsOpen) return;
+  const list = collectRecentUnlistedApps(5);
+  if (!list.length) {
+    log("[CornerMenu] recent layer: no unlisted recent apps available");
+    hapticSelect();
+    if (exitItem) {
+      try { exitItem.label.setText_("无最近"); } catch (e) {}
+      const myGen = animGen;
+      after(0.7, () => {
+        if (myGen === animGen && exitItem) {
+          try { exitItem.label.setText_("退出"); } catch (e) {}
+        }
+      });
+      applyButtonVisual(exitItem, highlighted === EXIT_IDX, true, true);
+      setItemMotion(exitItem, arcCX, arcCY, 1.18, 1.0, {
+        mass: 0.72, stiffness: 420, damping: 22, duration: 0.16, alphaDuration: 0.12,
+      });
+    }
+    return;
+  }
+
+  clearRecentItemsNow();
+  activeLayer = 1;
+  recentButtons = list;
+
+  const S = btnSize();
+  const animated = animStyle() !== "关闭";
+  let capsuleCfg = null;
+  try {
+    const CC = cls("UICornerConfiguration");
+    if (CC && CC.respondsToSelector_("capsuleConfiguration")) {
+      capsuleCfg = CC.capsuleConfiguration();
+    }
+  } catch (e) {}
+
+  if (!fxPalettes) buildFxPalettes();
+  const curPal = fxPalettes[activeGlassMode] || fxPalettes.normal;
+  const angles = computeRecentAngles(list.length);
+  const rRecent = outerArcR;
+
+  // Plan A: Recede & dim Layer 1 inward into a quiet dark underlay
+  for (let i = 0; i < btnItems.length; i++) {
+    const item = btnItems[i];
+    applyDimmedLayer1Visual(item);
+    const pullIn = Math.min(26, item.ringR * 0.16);
+    const dimR = Math.max(54, item.ringR - pullIn);
+    const dimX = arcCX - dimR * Math.cos(item.ang);
+    const dimY = arcCY - dimR * Math.sin(item.ang);
+    setItemMotion(item, dimX, dimY, 0.74, 0.22, {
+      immediate: !animated,
+      spring: false,
+      duration: 0.20,
+      alphaDuration: 0.18,
+      timing: "easeOut",
+    });
+  }
+
+  // Build & pop out the 5 recent app buttons at full size on the primary outer arc
+  recentItems = list.map((b, k) => {
+    const item = createButtonItem(b, S, capsuleCfg, curPal.normal, curPal.selected, false);
+    item.themeMode = activeGlassMode;
+    item.ring  = 0;
+    item.ringR = rRecent;
+    item.ang   = angles[k];
+    item.baseX = arcCX - rRecent * Math.cos(item.ang);
+    item.baseY = arcCY - rRecent * Math.sin(item.ang);
+    try { win.bringSubviewToFront_(item.container); } catch (e) {}
+    return item;
+  });
+
+  if (exitItem) {
+    try { win.bringSubviewToFront_(exitItem.container); } catch (e) {}
+    try { exitItem.label.setText_("退出"); } catch (e) {}
+    applyButtonVisual(exitItem, highlighted === EXIT_IDX, true, true);
+    setItemMotion(exitItem, arcCX, arcCY, 1.18, 1.0, {
+      mass: 0.72, stiffness: 420, damping: 22, duration: 0.18, alphaDuration: 0.14,
+    });
+  }
+
+  const n = recentItems.length;
+  for (let i = 0; i < n; i++) {
+    const item = recentItems[i];
+    applyButtonVisual(item, false, highlighted === EXIT_IDX, false);
+    if (animated) {
+      item.cx = arcCX; item.cy = arcCY; item.scale = 0.34; item.alpha = 0.0;
+      item.container.setCenter_([arcCX, arcCY]);
+      item.container.setTransform_([0.34, 0, 0, 0.34, 0, 0]);
+      item.container.setAlpha_(0.0);
+      const frac = n > 1 ? i / (n - 1) : 0;
+      setItemMotion(item, item.baseX, item.baseY, 1.0, 0.98, {
+        fromExact: true,
+        mass: 0.72 + frac * 0.24,
+        stiffness: 380,
+        damping: 22,
+        duration: 0.22 + frac * 0.05,
+        alphaDuration: 0.14,
+      });
+    } else {
+      setItemMotion(item, item.baseX, item.baseY, 1.0, 0.98, { immediate: true });
+    }
+  }
+
+  hapticConfirm();
+  log("[CornerMenu] recent layer open(" + n + "): " + list.map(a => a.bundle).join(","));
+}
+
+function exitRecentLayer() {
+  if (!win || !menuIsOpen || activeLayer !== 1) return;
+  activeLayer = 0;
+  const animated = animStyle() !== "关闭";
+  const oldRecent = recentItems.slice();
+  recentItems = [];
+  recentButtons = [];
+
+  for (const item of oldRecent) {
+    if (animated) {
+      setItemMotion(item, arcCX, arcCY, 0.34, 0.0, {
+        spring: false, duration: 0.16, alphaDuration: 0.14, timing: "easeIn",
+      });
+    } else {
+      try { item.container.removeFromSuperview(); } catch (e) {}
+    }
+  }
+  if (animated && oldRecent.length) {
+    after(0.18, () => {
+      for (const item of oldRecent) {
+        try { item.container.removeFromSuperview(); } catch (e) {}
+      }
+    });
+  }
+
+  const anySel = (highlighted === EXIT_IDX);
+  for (let i = 0; i < btnItems.length; i++) {
+    const item = btnItems[i];
+    applyButtonVisual(item, false, anySel, true);
+    setItemMotion(item, item.baseX, item.baseY, 1.0, 0.96, {
+      immediate: !animated,
+      mass: 0.76, stiffness: 360, damping: 23, duration: 0.22, alphaDuration: 0.16,
+    });
+  }
+  if (exitItem) {
+    applyButtonVisual(exitItem, highlighted === EXIT_IDX, anySel, true);
+    setItemMotion(exitItem, arcCX, arcCY, 1.18, 1.0, {
+      mass: 0.72, stiffness: 420, damping: 22, duration: 0.18, alphaDuration: 0.14,
+    });
+  }
+  hapticOpen();
+  log("[CornerMenu] recent layer closed -> back to layer 1");
+}
+
 // ---------- Menu Transitions ----------
 function openMenu(isPreview) {
   if (!win || !btnItems.length) return;
+  cancelExitHold();
+  clearRecentItemsNow();
+  activeLayer = 0;
+  isPreviewActive = !!isPreview;
   animGen++;
   menuIsOpen = true;
   computeSlots();
@@ -2187,6 +2531,7 @@ function openMenu(isPreview) {
   }
 
   if (exitItem) {
+    try { exitItem.label.setText_("退出"); } catch (e) {}
     applyButtonVisual(exitItem, initialExitActive, initialExitActive, false);
     const targetScale = initialExitActive ? 1.18 : 0.96;
     const targetAlpha = initialExitActive ? 1.0 : 0.92;
@@ -2209,6 +2554,7 @@ function openMenu(isPreview) {
     } else {
       setItemMotion(exitItem, arcCX, arcCY, targetScale, targetAlpha, { immediate: true });
     }
+    if (initialExitActive) startExitHold();
   }
 
   if (isPreview) {
@@ -2225,29 +2571,56 @@ function updateHighlight(newIdx, silent) {
   const prevIdx = highlighted;
   highlighted = newIdx;
 
+  if (newIdx === EXIT_IDX && !silent) {
+    startExitHold();
+  } else {
+    cancelExitHold();
+  }
+
   if (!silent && newIdx !== -1 && newIdx !== prevIdx) hapticSelect();
 
   const anyArcSel = newIdx >= 0;
   const exitSel   = newIdx === EXIT_IDX;
   const anySel    = anyArcSel || exitSel;
 
-  for (let i = 0; i < btnItems.length; i++) {
-    const item = btnItems[i];
-    const isSel = (i === newIdx);
-    const popDist = isSel ? 14 : 0;
-    const toX = item.baseX - popDist * Math.cos(item.ang);
-    const toY = item.baseY - popDist * Math.sin(item.ang);
-    const toScale = isSel ? 1.26 : (anyArcSel ? 0.94 : 1.0);
-    const toAlpha = isSel ? 1.0 : (anyArcSel ? 0.74 : 0.96);
+  if (activeLayer === 1) {
+    for (let i = 0; i < recentItems.length; i++) {
+      const item = recentItems[i];
+      const isSel = (i === newIdx);
+      const popDist = isSel ? 14 : 0;
+      const toX = item.baseX - popDist * Math.cos(item.ang);
+      const toY = item.baseY - popDist * Math.sin(item.ang);
+      const toScale = isSel ? 1.26 : (anyArcSel ? 0.94 : 1.0);
+      const toAlpha = isSel ? 1.0 : (anyArcSel ? 0.74 : 0.98);
 
-    applyButtonVisual(item, isSel, anySel, true);
-    setItemMotion(item, toX, toY, toScale, toAlpha, {
-      mass: 0.76,
-      stiffness: 430,
-      damping: 24,
-      duration: 0.18,
-      alphaDuration: 0.14,
-    });
+      applyButtonVisual(item, isSel, anySel, true);
+      setItemMotion(item, toX, toY, toScale, toAlpha, {
+        mass: 0.76,
+        stiffness: 430,
+        damping: 24,
+        duration: 0.18,
+        alphaDuration: 0.14,
+      });
+    }
+  } else {
+    for (let i = 0; i < btnItems.length; i++) {
+      const item = btnItems[i];
+      const isSel = (i === newIdx);
+      const popDist = isSel ? 14 : 0;
+      const toX = item.baseX - popDist * Math.cos(item.ang);
+      const toY = item.baseY - popDist * Math.sin(item.ang);
+      const toScale = isSel ? 1.26 : (anyArcSel ? 0.94 : 1.0);
+      const toAlpha = isSel ? 1.0 : (anyArcSel ? 0.74 : 0.96);
+
+      applyButtonVisual(item, isSel, anySel, true);
+      setItemMotion(item, toX, toY, toScale, toAlpha, {
+        mass: 0.76,
+        stiffness: 430,
+        damping: 24,
+        duration: 0.18,
+        alphaDuration: 0.14,
+      });
+    }
   }
 
   if (exitItem) {
@@ -2265,21 +2638,56 @@ function updateHighlight(newIdx, silent) {
 }
 
 function closeMenu(triggeredIdx) {
+  cancelExitHold();
+  const wasRecent = (activeLayer === 1);
+  activeLayer = 0;
+  isPreviewActive = false;
   menuIsOpen = false;
   pauseAndHideLumaSensor();
-  if (!win) return;
+  if (!win) {
+    clearRecentItemsNow();
+    return;
+  }
   animGen++;
   const gen = animGen;
   highlighted = -1;
 
-  if (animStyle() === "关闭" || !btnItems.length) {
+  const closingRecent = recentItems.slice();
+  recentItems = [];
+  recentButtons = [];
+
+  if (animStyle() === "关闭" || (!btnItems.length && !closingRecent.length)) {
+    for (const item of closingRecent) {
+      try { item.container.removeFromSuperview(); } catch (e) {}
+    }
     win.setHidden_(true);
     return;
   }
 
   for (let i = 0; i < btnItems.length; i++) {
     const item = btnItems[i];
-    if (i === triggeredIdx) {
+    if (!wasRecent && i === triggeredIdx) {
+      const toX = item.baseX - 22 * Math.cos(item.ang);
+      const toY = item.baseY - 22 * Math.sin(item.ang);
+      setItemMotion(item, toX, toY, 1.44, 0.0, {
+        spring: false,
+        duration: 0.18,
+        alphaDuration: 0.16,
+        timing: "easeOut",
+      });
+    } else {
+      setItemMotion(item, arcCX, arcCY, 0.34, 0.0, {
+        spring: false,
+        duration: 0.18,
+        alphaDuration: 0.15,
+        timing: "easeIn",
+      });
+    }
+  }
+
+  for (let i = 0; i < closingRecent.length; i++) {
+    const item = closingRecent[i];
+    if (wasRecent && i === triggeredIdx) {
       const toX = item.baseX - 22 * Math.cos(item.ang);
       const toY = item.baseY - 22 * Math.sin(item.ang);
       setItemMotion(item, toX, toY, 1.44, 0.0, {
@@ -2308,6 +2716,9 @@ function closeMenu(triggeredIdx) {
   }
 
   after(0.20, () => {
+    for (const item of closingRecent) {
+      try { item.container.removeFromSuperview(); } catch (e) {}
+    }
     if (gen === animGen && win) win.setHidden_(true);
   });
 }
@@ -2335,6 +2746,18 @@ function onGesture() {
     if (pick === EXIT_IDX) {
       closeMenu(-1);
       log("[CornerMenu] exited via exit button");
+      return;
+    }
+    if (activeLayer === 1) {
+      const targetApp = (pick >= 0 && recentButtons[pick]) ? recentButtons[pick] : null;
+      if (targetApp) hapticConfirm();
+      closeMenu(targetApp ? pick : -1);
+      if (targetApp) {
+        log("[CornerMenu] action recent:" + targetApp.bundle);
+        after(0.02, () => step("action recent:" + targetApp.bundle, () => launchApp(targetApp.bundle)));
+      } else {
+        log("[CornerMenu] cancelled (recent layer)");
+      }
       return;
     }
     const valid = pick >= 0 && buttons[pick];
@@ -2369,6 +2792,10 @@ function configureRecognizerEdges() {
 
 function cleanupPrevious() {
   animGen++;
+  cancelExitHold();
+  clearRecentItemsNow();
+  activeLayer = 0;
+  isPreviewActive = false;
   menuIsOpen = false;
   destroyManager();
   destroyLumaSensor();
@@ -2460,7 +2887,7 @@ function setup() {
   initHaptics();
   buildButtons();
   openMenu(true);
-  log("[CornerMenu] ==== ready 0.15: trigger=" + triggerPos() + " glass=" + glassStyle() + " apps=" + userConfig.apps.length + " ====");
+  log("[CornerMenu] ==== ready 0.16: trigger=" + triggerPos() + " glass=" + glassStyle() + " hold=" + recentHoldSec() + "s apps=" + userConfig.apps.length + " ====");
 }
 
 function teardown() {
