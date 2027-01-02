@@ -5,12 +5,12 @@
   {
    "id": "com.evan.arcprobe",
    "name": "ArcProbe",
-   "version": "1.2",
+   "version": "1.3",
    "author": "Evan",
-   "description": "Read-only round 3: status-bar scroll-to-top (UIStatusBarTapAction/FBSceneManager), activeDisplayWindowScene, Home, Control Center, Notification Center, and PrevApp diagnostics.",
+   "description": "Read-only round 4: Face ID Home return paths (SBHomeButtonPressHandler, SBHomeScreenController, SBAppLayout, SBMainWorkspaceTransitionRequest, AXSpringBoardServer) and status-bar tap verification.",
    "section": "Diagnostics",
-   "file": "packages/com.evan.arcprobe-1.2.json",
-   "sha256": "6d125ba28a27df22fc49066b71c685032722063dd689b326f44fc7fb2f7375f3"
+   "file": "packages/com.evan.arcprobe-1.3.json",
+   "sha256": "1122bb1c407a12ed7f6704e6b9b20657abc5964c7eca08cd8f9a241af9b892d5"
   },
   {
    "id": "com.evan.arctest",

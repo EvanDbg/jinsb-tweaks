@@ -20,9 +20,9 @@
 - 仓库：https://github.com/EvanDbg/jinsb-tweaks （公开，main 分支，GitHub Pages 已开）
 - 源地址（jinsb → Sources 添加）：https://evandbg.github.io/jinsb-tweaks/
 - 源里三个插件：
-  - **ArcProbe 1.2**：只读探查第三轮（状态栏回顶 `UIStatusBarTapAction`/`FBSceneManager`/`SBStatusBarTapManager`、`activeDisplayWindowScene`、Home/控制中心/通知/上个App 活体只读诊断）
+  - **ArcProbe 1.3**：只读探查第四轮（Face ID 返回主屏幕 Home 路径：`SBHomeButtonPressHandler` / `SBHomeScreenController` / `SBAppLayout` / `SBMainWorkspaceTransitionRequest` / `AXSpringBoardServer`，以及状态栏回顶 `UIStatusBarTapAction` 与 `statusBarManager` 核查）
   - **ArcTest 0.2**：JS 可行性原型，已证明全链通，可留作参考
-  - **CornerMenu 0.12**：正式版当前版本（新增「回顶部」按钮，通过 `UIStatusBarTapAction(0, x)` + `FBScene.sendActions:` 触发前台 App 原生状态栏回顶；基于 ArcProbe 1.2 实测日志修复返回 Home 与上个 App；保留无卡死浮窗拖拽排序与无限动态增删 App）
+  - **CornerMenu 0.12**：正式版当前版本（实测 `prevapp` 上个App 100% 正常；`scrolltop` 已无错投递前台场景待用户确认视觉滚动；Face ID 机型 `home` 失效，待 ArcProbe 1.3 回传日志后在 0.13 修复）
 
 用户实测反馈（按时间）：
 1. 0.1 左下角底边触发：触发困难（与 Home 手势抢）、没看到图标。
