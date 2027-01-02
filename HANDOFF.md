@@ -22,7 +22,7 @@
 - 源里三个插件：
   - **ArcProbe 1.3**：只读探查第四轮（Face ID 返回主屏幕 Home 路径：`SBHomeButtonPressHandler` / `SBHomeScreenController` / `SBAppLayout` / `SBMainWorkspaceTransitionRequest` / `AXSpringBoardServer`，以及状态栏回顶 `UIStatusBarTapAction` 与 `statusBarManager` 核查）
   - **ArcTest 0.2**：JS 可行性原型，已证明全链通，可留作参考
-  - **CornerMenu 0.12**：正式版当前版本（实测 `prevapp` 上个App 100% 正常；`scrolltop` 已无错投递前台场景待用户确认视觉滚动；Face ID 机型 `home` 失效，待 ArcProbe 1.3 回传日志后在 0.13 修复）
+  - **CornerMenu 0.13**：正式版当前版本（基于 ArcProbe 1.3 实测修复 Face ID 返回主屏幕 Home：主路径 `SpringBoard.homeButtonPressHandler.handleHomeButtonSinglePressUpForWindowScene:` + 无 Block `SBMainWorkspace` / `SBHomeScreenEntity` 兜底；已真机验证「回顶部」与「上个App」好用）
 
 用户实测反馈（按时间）：
 1. 0.1 左下角底边触发：触发困难（与 Home 手势抢）、没看到图标。

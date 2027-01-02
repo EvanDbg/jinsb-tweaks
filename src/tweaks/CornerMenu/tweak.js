@@ -1,12 +1,9 @@
-// CornerMenu 0.12 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Improvements in 0.12 (based on ArcProbe 1.2 iOS 27.0.1 live diagnostics):
-//   - New "回顶部" (scrolltop) button: sends native UIStatusBarTapAction(type=0)
-//     to the foreground app's FBScene (via activeDisplayWindowScene.lastInteractedScene
-//     or FBSceneManager.sceneWithIdentifier:) — smooth native scroll-to-top in any app
-//   - Fix Home button: uses activeDisplayWindowScene.switcherController.handleHomeButtonPress
-//     (fallback: homeHardwareButton.buttonActions.performSinglePressUpActions)
-//   - Fix PrevApp: detects home screen via isShowingHomescreen & foreground app via
-//     lastInteractedScene.clientProcess.bundleIdentifier (skipping current app cleanly)
+// CornerMenu 0.13 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Improvements in 0.13 (based on ArcProbe 1.3 iOS 27.0.1 live diagnostics):
+//   - Fix Home button on Face ID iOS 27: primary path via SpringBoard.homeButtonPressHandler
+//     (-handleHomeButtonSinglePressUpForWindowScene:), with zero-block SBMainWorkspace +
+//     SBHomeScreenEntity transition fallback and switcher-visible check
+//   - Verified working in 0.12: native status-bar Scroll-to-Top ("回顶部") & PrevApp ("上个App")
 
 const ACTIONS = [
   { id: "home",       symbol: "house.fill",           name: "Home" },
@@ -1138,42 +1135,105 @@ function scrollToTop() {
 
 function goHome() {
   const app = sb();
-  // 1) Primary: activeDisplayWindowScene.switcherController.handleHomeButtonPress (verified iOS 27.0.1)
+  const sc = activeScene();
+  let onHome = false;
   try {
-    const sc = activeScene();
+    if (app && app.respondsToSelector_("isShowingHomescreen")) {
+      onHome = !!app.isShowingHomescreen();
+    }
+  } catch (e) {}
+
+  // 1) If App Switcher is currently visible, dismiss it via switcherController
+  try {
     if (sc && sc.respondsToSelector_("switcherController")) {
       const sw = sc.switcherController();
-      if (sw && sw.respondsToSelector_("handleHomeButtonPress")) {
-        const ok = sw.handleHomeButtonPress();
-        log("[CornerMenu] home via switcherController.handleHomeButtonPress -> " + ok);
-        if (ok) return;
-      }
-    }
-  } catch (e) {
-    log("[CornerMenu] home switcherController err: " + e);
-  }
-  // 2) Secondary: SpringBoard.homeHardwareButton.buttonActions.performSinglePressUpActions (verified iOS 27.0.1)
-  try {
-    if (app && app.respondsToSelector_("homeHardwareButton")) {
-      const hb = app.homeHardwareButton();
-      if (hb && hb.respondsToSelector_("buttonActions")) {
-        const ba = hb.buttonActions();
-        if (ba && ba.respondsToSelector_("performSinglePressUpActions")) {
-          ba.performSinglePressUpActions();
-          log("[CornerMenu] home via homeHardwareButton.buttonActions.performSinglePressUpActions");
+      if (sw && sw.respondsToSelector_("isMainSwitcherVisible") && sw.isMainSwitcherVisible()) {
+        if (sw.respondsToSelector_("handleHomeButtonPress")) {
+          const ok = sw.handleHomeButtonPress();
+          log("[CornerMenu] home via switcherController.handleHomeButtonPress -> " + ok);
+          if (ok) return;
+        }
+        if (sw.respondsToSelector_("dismissMainSwitcherWithSource:animated:")) {
+          sw.dismissMainSwitcherWithSource_animated_(0, true);
+          log("[CornerMenu] home via switcherController.dismissMainSwitcher");
           return;
         }
       }
     }
   } catch (e) {
-    log("[CornerMenu] home homeHardwareButton err: " + e);
+    log("[CornerMenu] home switcherController err: " + e);
   }
-  // 3) Fallback: _simulateHomeButtonPress if present
+
+  // 2) Primary (iOS 27.0.1 verified): SpringBoard.homeButtonPressHandler
+  try {
+    if (app && app.respondsToSelector_("homeButtonPressHandler")) {
+      const h = app.homeButtonPressHandler();
+      if (h && sc && h.respondsToSelector_("handleHomeButtonSinglePressUpForWindowScene:")) {
+        const r = h.handleHomeButtonSinglePressUpForWindowScene_(sc);
+        log("[CornerMenu] home via homeButtonPressHandler -> " + r + " onHome=" + onHome);
+        if (r !== false && r !== 0) return;
+      }
+    }
+  } catch (e) {
+    log("[CornerMenu] home homeButtonPressHandler err: " + e);
+  }
+
+  // 3) Zero-block SBMainWorkspace transition to SBHomeScreenEntity (iOS 27.0.1 verified)
+  if (!onHome) {
+    try {
+      let mw = null;
+      if (app && app.respondsToSelector_("mainWorkspace")) mw = app.mainWorkspace();
+      if (!mw) {
+        const MW = cls("SBMainWorkspace");
+        if (MW && MW.respondsToSelector_("sharedInstance")) mw = MW.sharedInstance();
+      }
+      const HSE = cls("SBHomeScreenEntity");
+      const CtxCls = cls("SBWorkspaceApplicationSceneTransitionContext");
+      if (mw && HSE && CtxCls &&
+          mw.respondsToSelector_("createRequestWithOptions:") &&
+          mw.respondsToSelector_("executeTransitionRequest:")) {
+        const req = mw.createRequestWithOptions_(0);
+        if (req) {
+          const homeEnt = HSE.respondsToSelector_("entity") ? HSE.entity() : HSE.alloc().init();
+          let ctx = null;
+          try {
+            if (req.respondsToSelector_("applicationContext")) ctx = req.applicationContext();
+          } catch (e) {}
+          if (!ctx) ctx = CtxCls.alloc().init();
+          if (ctx && homeEnt) {
+            if (ctx.respondsToSelector_("setActivatingEntity:")) {
+              ctx.setActivatingEntity_(homeEnt);
+            } else if (ctx.respondsToSelector_("setEntity:forLayoutRole:")) {
+              ctx.setEntity_forLayoutRole_(homeEnt, 1);
+            }
+            if (req.respondsToSelector_("setApplicationContext:")) req.setApplicationContext_(ctx);
+            if (req.respondsToSelector_("setEventLabel:")) req.setEventLabel_("CornerMenuHome");
+            if (req.respondsToSelector_("setSource:")) req.setSource_(0);
+            if (req.respondsToSelector_("finalize")) req.finalize();
+            let canExec = true;
+            if (mw.respondsToSelector_("canExecuteTransitionRequest:")) {
+              canExec = !!mw.canExecuteTransitionRequest_(req);
+            }
+            log("[CornerMenu] home via mainWorkspace canExec=" + canExec);
+            if (canExec) {
+              const execOk = mw.executeTransitionRequest_(req);
+              log("[CornerMenu] home via mainWorkspace.executeTransitionRequest -> " + execOk);
+              if (execOk !== false && execOk !== 0) return;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      log("[CornerMenu] home mainWorkspace err: " + e);
+    }
+  }
+
+  // 4) Last-resort fallback
   if (app && app.respondsToSelector_("_simulateHomeButtonPress")) {
     app._simulateHomeButtonPress();
     log("[CornerMenu] home via _simulateHomeButtonPress");
   } else {
-    log("[CornerMenu] home: no available handler");
+    log("[CornerMenu] home: no available handler (onHome=" + onHome + ")");
   }
 }
 
@@ -2064,7 +2124,7 @@ function setup() {
   initHaptics();
   buildButtons();
   openMenu(true);
-  log("[CornerMenu] ==== ready 0.12: trigger=" + triggerPos() + " apps=" + userConfig.apps.length + " ====");
+  log("[CornerMenu] ==== ready 0.13: trigger=" + triggerPos() + " apps=" + userConfig.apps.length + " ====");
 }
 
 function teardown() {

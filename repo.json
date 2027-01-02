@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.12",
+   "version": "0.13",
    "author": "Evan",
-   "description": "Liquid-glass corner arc menu (0.12: add native status-bar Scroll-to-Top button + fix Home & PrevApp using iOS 27.0.1 probed APIs).",
+   "description": "Liquid-glass corner arc menu (0.13: fix Face ID Home return via SBHomeButtonPressHandler + SBMainWorkspace/SBHomeScreenEntity; 0.12 native Scroll-to-Top & PrevApp verified).",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.12.json",
-   "sha256": "33910644024e860af8deecdc3d34de8a2d2917810a9d8eda832451d86adf9eaf"
+   "file": "packages/com.evan.cornermenu-0.13.json",
+   "sha256": "7d5bfacfb752ea3b520fa6e2a8f0fac294bdcb88edaa2b4ef7837363d9ed08a9"
   }
  ]
 }
