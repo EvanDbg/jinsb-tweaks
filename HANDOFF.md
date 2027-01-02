@@ -22,7 +22,7 @@
 - 源里三个插件：
   - **ArcProbe 1.4**：只读探查第五轮（背景明暗自适应：`_UILumaTrackingBackdropView` / `MTLumaDodgePillView` / `SBHomeGrabberView` GPU 区域亮度、`SBWallpaperController` / `PBUIWallpaperController` / `_UILegibilitySettings`、前景 `FBScene` `userInterfaceStyle` & `statusBarStyle`）
   - **ArcTest 0.2**：JS 可行性原型，已证明全链通，可留作参考
-  - **CornerMenu 0.13**：正式版当前版本（基于 ArcProbe 1.3 实测修复 Face ID 返回主屏幕 Home：主路径 `SpringBoard.homeButtonPressHandler.handleHomeButtonSinglePressUpForWindowScene:` + 无 Block `SBMainWorkspace` / `SBHomeScreenEntity` 兜底；已真机验证「回顶部」与「上个App」好用）
+  - **CornerMenu 0.14**：正式版当前版本（新增「自动自适应」弹出区域背景明暗液态玻璃：通过菜单下方 level 1990 透明 `_UILumaTrackingBackdropView` GPU 实时采样右下角弹出区像素亮度，浅底自动切深色液态玻璃、深底自动切浅色透明液态玻璃，带桌面壁纸 `_UILegibilitySettings` 与前台 `FBScene` 多级兜底；已真机验证 Home / 回顶部 / 上个App 全部好用）
 
 用户实测反馈（按时间）：
 1. 0.1 左下角底边触发：触发困难（与 Home 手势抢）、没看到图标。

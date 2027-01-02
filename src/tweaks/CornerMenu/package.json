@@ -1,9 +1,9 @@
 {
   "id": "com.evan.cornermenu",
   "name": "CornerMenu",
-  "version": "0.13",
+  "version": "0.14",
   "author": "Evan",
-  "description": "Liquid-glass corner arc menu (0.13: fix Face ID Home return via SBHomeButtonPressHandler + SBMainWorkspace/SBHomeScreenEntity; 0.12 native Scroll-to-Top & PrevApp verified).",
+  "description": "Liquid-glass corner arc menu (0.14: real-time menu-region GPU luminance adaptive liquid glass — dark glass on light backgrounds, clear light glass on dark backgrounds).",
   "section": "Tweaks",
   "prefs": [
     {
@@ -33,8 +33,8 @@
       "key": "glassStyle",
       "title": "液态玻璃风格",
       "kind": "choice",
-      "options": ["标准液态玻璃", "清透玻璃", "深色磨砂"],
-      "default": "标准液态玻璃"
+      "options": ["自动自适应", "标准液态玻璃", "清透玻璃", "深色磨砂"],
+      "default": "自动自适应"
     },
     {
       "key": "animStyle",

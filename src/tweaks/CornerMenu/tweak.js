@@ -1,9 +1,12 @@
-// CornerMenu 0.13 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Improvements in 0.13 (based on ArcProbe 1.3 iOS 27.0.1 live diagnostics):
-//   - Fix Home button on Face ID iOS 27: primary path via SpringBoard.homeButtonPressHandler
-//     (-handleHomeButtonSinglePressUpForWindowScene:), with zero-block SBMainWorkspace +
-//     SBHomeScreenEntity transition fallback and switcher-visible check
-//   - Verified working in 0.12: native status-bar Scroll-to-Top ("回顶部") & PrevApp ("上个App")
+// CornerMenu 0.14 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Improvements in 0.14 (based on ArcProbe 1.4 iOS 27.0.1 live diagnostics):
+//   - New "自动自适应" (Auto Adaptive) liquid glass mode (default):
+//     samples real-time GPU pixel luminance in the exact menu popup region via an invisible
+//     passthrough _UILumaTrackingBackdropView window (level 1990, below menu level 2000),
+//     with Home Screen _UILegibilitySettings & foreground FBScene fallbacks.
+//     * Light background -> high-contrast dark liquid glass
+//     * Dark background  -> luminous clear translucent liquid glass
+//   - Verified working in 0.13: Face ID Home return, Scroll-to-Top, PrevApp, CC/NC/Ringer.
 
 const ACTIONS = [
   { id: "home",       symbol: "house.fill",           name: "Home" },
@@ -40,6 +43,16 @@ let ringSplitDist = 0;  // radial threshold between inner & outer ring (0 = sing
 let arcCX = 392;        // exact geometric center X of both exit button & arc(s)
 let arcCY = 896;        // exact geometric center Y of both exit button & arc(s)
 let loggedGlass = false, loggedAnim = false;
+
+// Real-time menu-region GPU luminance sensor state (auto-adaptive glass)
+let lumaWin = null, lumaView = null;
+let lumaHooked = false;
+let lastRegionLuma = null;
+let adaptiveIsLight = false;
+let adaptiveDecided = false;
+let lumaLogCount = 0;
+let activeGlassMode = "normal"; // "normal" | "clear" | "dark"
+let fxPalettes = null;          // cached { normal, clear, dark } UIGlassEffect triples
 
 // Persisted user configuration: { order: string[], apps: [{bundle, name}], hidden: {id: bool} }
 let userConfig = null;
@@ -87,21 +100,26 @@ function initColors() {
     hintText:        rgba(1.0, 1.0, 1.0, 0.58),
     greenText:       rgba(0.45, 0.95, 0.62, 1.0),
     borderNormal:    rgba(1.0, 1.0, 1.0, 0.50),
+    borderLightBg:   rgba(1.0, 1.0, 1.0, 0.30),
+    borderDarkBg:    rgba(1.0, 1.0, 1.0, 0.62),
     borderDim:       rgba(1.0, 1.0, 1.0, 0.34),
     borderSelected:  rgba(1.0, 1.0, 1.0, 0.94),
     borderExitSel:   rgba(1.0, 0.82, 0.84, 0.96),
     shadowSelected:  rgba(0.40, 0.78, 1.0, 1.0),
     shadowExitSel:   rgba(1.0, 0.30, 0.36, 1.0),
     topSheen:        rgba(1.0, 1.0, 1.0, 0.09),
+    topSheenDark:    rgba(1.0, 1.0, 1.0, 0.06),
+    topSheenLight:   rgba(1.0, 1.0, 1.0, 0.16),
     glowSelected:    rgba(0.42, 0.80, 1.0, 0.25),
     glowExitSel:     rgba(1.0, 0.32, 0.38, 0.30),
     tintNormal:      rgba(1.0, 1.0, 1.0, 0.09),
     tintClear:       rgba(1.0, 1.0, 1.0, 0.03),
-    tintDark:        rgba(0.06, 0.07, 0.11, 0.44),
-    tintSelLight:    rgba(0.28, 0.68, 1.0, 0.36),
-    tintSelDark:     rgba(0.32, 0.72, 1.0, 0.48),
-    tintExitLight:   rgba(1.0, 0.26, 0.34, 0.40),
-    tintExitDark:    rgba(1.0, 0.28, 0.36, 0.52),
+    tintAutoClear:   rgba(1.0, 1.0, 1.0, 0.14),
+    tintDark:        rgba(0.05, 0.06, 0.10, 0.54),
+    tintSelLight:    rgba(0.28, 0.68, 1.0, 0.38),
+    tintSelDark:     rgba(0.16, 0.50, 0.94, 0.64),
+    tintExitLight:   rgba(1.0, 0.26, 0.34, 0.42),
+    tintExitDark:    rgba(0.86, 0.18, 0.28, 0.66),
   };
   return COLORS;
 }
@@ -111,7 +129,7 @@ function btnSize()     { return Number(pref("btnSize")) || 54; }
 function radius()      { return Number(pref("radius")) || 290; }
 function regionSize()  { return Number(pref("region")) || 200; }
 function triggerPos()  { return pref("triggerPos") || "右下角"; }
-function glassStyle()  { return pref("glassStyle") || "标准液态玻璃"; }
+function glassStyle()  { return pref("glassStyle") || "自动自适应"; }
 function animStyle()   { return pref("animStyle") || "弹簧"; }
 function layoutMode()  { return pref("layoutMode") || "自动双弧"; }
 function showExitBtn() { return pref("showExitBtn") !== false; }
@@ -1419,12 +1437,208 @@ function runAction(id) {
   });
 }
 
-// ---------- Liquid Glass Effects ----------
-function makeGlassEffect(variant) {
+// ---------- Real-Time Menu-Region Luminance Sensor & Adaptive Liquid Glass ----------
+function menuPopupRegionRect() {
+  const W = device.width, H = device.height;
+  const S = btnSize();
+  const pads = screenPads(S);
+  const cx = W - pads.right;
+  const cy = H - pads.bottom;
+  const maxSafeR = Math.max(120, Math.min(cx - pads.right, cy - pads.bottom));
+  const r = Math.min(Math.max(radius(), 110), maxSafeR);
+  const x = Math.max(12, Math.round(cx - r - S * 0.30));
+  const y = Math.max(60, Math.round(cy - r - S * 0.30));
+  const w = Math.max(120, Math.min(W - x - 8, Math.round(r + S * 0.60)));
+  const h = Math.max(120, Math.min(H - y - 8, Math.round(r + S * 0.60)));
+  return [x, y, w, h];
+}
+
+function destroyLumaSensor() {
+  if (lumaView) {
+    try { if (lumaView.respondsToSelector_("setPaused:")) lumaView.setPaused_(true); } catch (e) {}
+    try { lumaView.removeFromSuperview(); } catch (e) {}
+    lumaView = null;
+  }
+  if (lumaWin) {
+    try { lumaWin.setHidden_(true); } catch (e) {}
+    lumaWin = null;
+  }
+  lastRegionLuma = null;
+}
+
+function syncLumaSensor() {
+  const wantAuto = (glassStyle() === "自动自适应");
+  if (!wantAuto) {
+    if (lumaView) { try { lumaView.setPaused_(true); } catch (e) {} }
+    if (lumaWin)  { try { lumaWin.setHidden_(true); } catch (e) {} }
+    return;
+  }
+
+  const rect = menuPopupRegionRect();
+  if (lumaWin && lumaView) {
+    try {
+      lumaWin.setFrame_(rect);
+      lumaView.setFrame_([0, 0, rect[2], rect[3]]);
+      lumaWin.setHidden_(false);
+      if (lumaView.respondsToSelector_("setPaused:")) lumaView.setPaused_(false);
+    } catch (e) {}
+    return;
+  }
+
+  const LumaCls = cls("_UILumaTrackingBackdropView");
+  if (!LumaCls) {
+    log("[CornerMenu] luma sensor: _UILumaTrackingBackdropView unavailable (using scene/wallpaper fallback)");
+    return;
+  }
+
+  step("luma sensor", () => {
+    const C = initColors();
+    if (!lumaHooked) {
+      lumaHooked = true;
+      hook("_UILumaTrackingBackdropView", "backdropLayer:didChangeLuma:", (self, orig, layer, luma) => {
+        try {
+          if (lumaView && self.isEqual_(lumaView)) {
+            const val = Number(luma);
+            if (isFinite(val)) {
+              lastRegionLuma = val;
+              if (lumaLogCount < 4) {
+                lumaLogCount++;
+                log("[CornerMenu] gpuLuma update=" + val.toFixed(3));
+              }
+            }
+          }
+        } catch (e) {}
+        return orig(layer, luma);
+      });
+    }
+
+    lumaWin = cls("UIWindow").alloc().initWithFrame_(rect);
+    lumaWin.setWindowLevel_(1990);
+    lumaWin.setUserInteractionEnabled_(false);
+    lumaWin.setBackgroundColor_(C.clear);
+    lumaWin.setOpaque_(false);
+    const sc = activeScene();
+    if (sc) lumaWin.setWindowScene_(sc);
+    lumaWin.setRootViewController_(cls("UIViewController").alloc().init());
+
+    lumaView = LumaCls.alloc().initWithFrame_([0, 0, rect[2], rect[3]]);
+    lumaView.setUserInteractionEnabled_(false);
+    lumaView.setBackgroundColor_(C.clear);
+    lumaView.setOpaque_(false);
+    lumaWin.addSubview_(lumaView);
+    lumaWin.setHidden_(false);
+
+    try {
+      if (lumaView.respondsToSelector_("_backdropLayer")) {
+        const bl = lumaView._backdropLayer();
+        if (bl && bl.respondsToSelector_("setTracksLuma:")) bl.setTracksLuma_(true);
+      }
+    } catch (e) {}
+    if (lumaView.respondsToSelector_("unpauseAfterSeedingWithLumaLevel:")) {
+      try { lumaView.unpauseAfterSeedingWithLumaLevel_(0); } catch (e) {}
+    }
+    if (lumaView.respondsToSelector_("setPaused:")) {
+      lumaView.setPaused_(false);
+    }
+    log("[CornerMenu] luma sensor armed rect=" + JSON.stringify(rect));
+  });
+}
+
+function detectMenuRegionIsLight() {
+  // 1) Real-time GPU continuous luma float (0.0 dark .. 1.0 bright) with hysteresis
+  if (typeof lastRegionLuma === "number" && isFinite(lastRegionLuma)) {
+    if (lastRegionLuma >= 0.55) adaptiveIsLight = true;
+    else if (lastRegionLuma <= 0.45) adaptiveIsLight = false;
+    else if (!adaptiveDecided) adaptiveIsLight = (lastRegionLuma >= 0.50);
+    adaptiveDecided = true;
+    return { isLight: adaptiveIsLight, via: "gpuLuma(" + lastRegionLuma.toFixed(3) + ")" };
+  }
+
+  // 2) _UILumaTrackingBackdropView discrete luminance level (1=Dark, 2=Light)
+  try {
+    if (lumaView && lumaView.respondsToSelector_("backgroundLuminanceLevel")) {
+      const lvl = Number(lumaView.backgroundLuminanceLevel());
+      if (lvl === 2) { adaptiveIsLight = true;  return { isLight: true,  via: "lumaLevel(2)" }; }
+      if (lvl === 1) { adaptiveIsLight = false; return { isLight: false, via: "lumaLevel(1)" }; }
+    }
+  } catch (e) {}
+
+  // 3) Home Screen wallpaper legibility (style 2 = DarkContent/light wallpaper, 1 = LightContent/dark wallpaper)
+  const app = sb();
+  let onHome = false;
+  try {
+    if (app && app.respondsToSelector_("isShowingHomescreen")) onHome = !!app.isShowingHomescreen();
+  } catch (e) {}
+
+  const sc = activeScene();
+  if (onHome && sc && sc.respondsToSelector_("homeScreenController")) {
+    try {
+      const hsc = sc.homeScreenController();
+      if (hsc && hsc.respondsToSelector_("legibilitySettings")) {
+        const ls = hsc.legibilitySettings();
+        if (ls && ls.respondsToSelector_("style")) {
+          const st = Number(ls.style());
+          if (st === 2) { adaptiveIsLight = true;  return { isLight: true,  via: "homeLegibility(2)" }; }
+          if (st === 1) { adaptiveIsLight = false; return { isLight: false, via: "homeLegibility(1)" }; }
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 4) Foreground App scene statusBarStyle & userInterfaceStyle fallback
+  if (!onHome && sc && sc.respondsToSelector_("lastInteractedScene")) {
+    try {
+      const lis = sc.lastInteractedScene();
+      if (lis) {
+        if (lis.respondsToSelector_("clientSettings")) {
+          const cs = lis.clientSettings();
+          if (cs && cs.respondsToSelector_("statusBarStyle")) {
+            const sbs = Number(cs.statusBarStyle());
+            if (sbs === 3) { adaptiveIsLight = true;  return { isLight: true,  via: "statusBarStyle(3)" }; }
+            if (sbs === 1) { adaptiveIsLight = false; return { isLight: false, via: "statusBarStyle(1)" }; }
+          }
+        }
+        if (lis.respondsToSelector_("settings")) {
+          const st = lis.settings();
+          if (st && st.respondsToSelector_("userInterfaceStyle")) {
+            const uis = Number(st.userInterfaceStyle());
+            if (uis === 1) { adaptiveIsLight = true;  return { isLight: true,  via: "sceneUIStyle(1)" }; }
+            if (uis === 2) { adaptiveIsLight = false; return { isLight: false, via: "sceneUIStyle(2)" }; }
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  // 5) Fallback to system traitCollection
+  try {
+    if (sc && sc.respondsToSelector_("traitCollection")) {
+      const tc = sc.traitCollection();
+      if (tc && tc.respondsToSelector_("userInterfaceStyle")) {
+        const uis = Number(tc.userInterfaceStyle());
+        const isLight = (uis !== 2);
+        adaptiveIsLight = isLight;
+        return { isLight, via: "traitUIStyle(" + uis + ")" };
+      }
+    }
+  } catch (e) {}
+
+  return { isLight: false, via: "default" };
+}
+
+function resolveStaticGlassMode() {
+  const s = glassStyle();
+  if (s === "深色磨砂") return "dark";
+  if (s === "清透玻璃") return "clear";
+  return "normal";
+}
+
+function makeGlassEffect(variant, modeOverride) {
   const C = initColors();
-  const style = glassStyle();
-  const isClear = style === "清透玻璃";
-  const isDark  = style === "深色磨砂";
+  const mode = modeOverride || resolveStaticGlassMode();
+  const isClear = (mode === "clear" || mode === "autoClear");
+  const isAutoClear = (mode === "autoClear");
+  const isDark  = (mode === "dark");
   const GE = cls("UIGlassEffect");
   if (GE) {
     try {
@@ -1445,6 +1659,7 @@ function makeGlassEffect(variant) {
         if (variant === "exitSelected") tint = isDark ? C.tintExitDark : C.tintExitLight;
         else if (variant === "selected") tint = isDark ? C.tintSelDark : C.tintSelLight;
         else if (isDark) tint = C.tintDark;
+        else if (isAutoClear) tint = C.tintAutoClear;
         else if (isClear) tint = C.tintClear;
         e.setTintColor_(tint);
         okTint = true;
@@ -1452,7 +1667,7 @@ function makeGlassEffect(variant) {
 
       if (!loggedGlass) {
         loggedGlass = true;
-        log("[CornerMenu] UIGlassEffect active style=" + style +
+        log("[CornerMenu] UIGlassEffect active style=" + glassStyle() + " mode=" + mode +
             " interactive=" + okInteractive + " tint=" + okTint);
       }
       return e;
@@ -1466,6 +1681,46 @@ function makeGlassEffect(variant) {
   const isSel = variant !== "normal";
   if (isDark) return cls("UIBlurEffect").effectWithStyle_(isSel ? 18 : 16);
   return cls("UIBlurEffect").effectWithStyle_(isSel ? 13 : 15);
+}
+
+function buildFxPalettes() {
+  const mk = (m) => ({
+    normal:   makeGlassEffect("normal", m),
+    selected: makeGlassEffect("selected", m),
+    exitSel:  makeGlassEffect("exitSelected", m),
+  });
+  fxPalettes = {
+    normal:    mk("normal"),
+    clear:     mk("clear"),
+    autoClear: mk("autoClear"),
+    dark:      mk("dark"),
+  };
+  return fxPalettes;
+}
+
+function applyThemeToAllItems(mode) {
+  if (!fxPalettes) buildFxPalettes();
+  const pal = fxPalettes[mode] || fxPalettes.normal;
+  const C = initColors();
+  const isDark = (mode === "dark");
+  const isClear = (mode === "clear" || mode === "autoClear");
+  activeGlassMode = mode;
+
+  const updateItem = (item) => {
+    if (!item) return;
+    item.fxNormal   = pal.normal;
+    item.fxSelected = item.isExit ? pal.exitSel : pal.selected;
+    item.themeMode  = mode;
+    if (item.topSheen) {
+      try {
+        item.topSheen.setBackgroundColor_(isDark ? C.topSheenDark : (isClear ? C.topSheenLight : C.topSheen));
+      } catch (e) {}
+    }
+    try { item.fx.setEffect_(item.isSelected ? item.fxSelected : item.fxNormal); } catch (e) {}
+  };
+
+  for (const item of btnItems) updateItem(item);
+  if (exitItem) updateItem(exitItem);
 }
 
 // ---------- CoreAnimation Helpers ----------
@@ -1592,11 +1847,14 @@ function applyButtonVisual(item, selected, anySelected, animate) {
     cLayer.setShadowOffset_([0, 0]);
     try { win.bringSubviewToFront_(item.container); } catch (e) {}
   } else {
-    fxLayer.setBorderWidth_(0.85);
-    fxLayer.setBorderColor_((anySelected ? C.borderDim : C.borderNormal).CGColor());
+    const isDarkGlass  = (item.themeMode === "dark");
+    const isClearGlass = (item.themeMode === "clear" || item.themeMode === "autoClear");
+    const normBorder = isDarkGlass ? C.borderLightBg : (isClearGlass ? C.borderDarkBg : C.borderNormal);
+    fxLayer.setBorderWidth_(isClearGlass ? 1.0 : 0.85);
+    fxLayer.setBorderColor_((anySelected ? C.borderDim : normBorder).CGColor());
     cLayer.setShadowColor_(C.black.CGColor());
-    cLayer.setShadowOpacity_(0.26);
-    cLayer.setShadowRadius_(10);
+    cLayer.setShadowOpacity_(isDarkGlass ? 0.36 : 0.26);
+    cLayer.setShadowRadius_(isDarkGlass ? 12 : 10);
     cLayer.setShadowOffset_([0, 4]);
   }
 }
@@ -1797,22 +2055,24 @@ function buildButtons() {
     }
   } catch (e) {}
 
-  const sharedFxNormal   = makeGlassEffect("normal");
-  const sharedFxSelected = makeGlassEffect("selected");
-  const sharedFxExitSel  = makeGlassEffect("exitSelected");
+  buildFxPalettes();
+  const initMode = (glassStyle() === "自动自适应") ? "autoClear" : resolveStaticGlassMode();
+  const initPal  = fxPalettes[initMode] || fxPalettes.normal;
 
   btnItems = buttons.map(b =>
-    createButtonItem(b, S, capsuleCfg, sharedFxNormal, sharedFxSelected, false));
+    createButtonItem(b, S, capsuleCfg, initPal.normal, initPal.selected, false));
 
   if (showExitBtn()) {
     const exitS = Math.max(44, Math.round(S * 0.92));
     exitItem = createButtonItem(
       { id: "__exit__", symbol: "xmark", name: "退出" },
-      exitS, capsuleCfg, sharedFxNormal, sharedFxExitSel, true
+      exitS, capsuleCfg, initPal.normal, initPal.exitSel, true
     );
   }
+  applyThemeToAllItems(initMode);
 
   computeSlots();
+  syncLumaSensor();
   log("[CornerMenu] buttons(" + buttons.length + ")=" + buttons.map(b => b.id).join(",") +
       (ringSplitDist > 0 ? " [dual-ring]" : " [single-ring]") +
       (exitItem ? " +exit@(" + arcCX + "," + arcCY + ")" : ""));
@@ -1823,6 +2083,15 @@ function openMenu(isPreview) {
   if (!win || !btnItems.length) return;
   animGen++;
   computeSlots();
+
+  if (glassStyle() === "自动自适应") {
+    const det = detectMenuRegionIsLight();
+    const targetMode = det.isLight ? "dark" : "autoClear";
+    applyThemeToAllItems(targetMode);
+    log("[CornerMenu] adaptive glass: bg=" + (det.isLight ? "light" : "dark") +
+        " -> " + (det.isLight ? "darkGlass" : "lightGlass") + " via " + det.via);
+  }
+
   win.setHidden_(false);
 
   const n = btnItems.length;
@@ -2037,6 +2306,8 @@ function configureRecognizerEdges() {
 function cleanupPrevious() {
   animGen++;
   destroyManager();
+  destroyLumaSensor();
+  fxPalettes = null;
   if (recognizer) {
     try { recognizer.setEnabled_(false); } catch (e) {}
     try { recognizer.setDelegate_(null); } catch (e) {}
@@ -2124,7 +2395,7 @@ function setup() {
   initHaptics();
   buildButtons();
   openMenu(true);
-  log("[CornerMenu] ==== ready 0.13: trigger=" + triggerPos() + " apps=" + userConfig.apps.length + " ====");
+  log("[CornerMenu] ==== ready 0.14: trigger=" + triggerPos() + " glass=" + glassStyle() + " apps=" + userConfig.apps.length + " ====");
 }
 
 function teardown() {
