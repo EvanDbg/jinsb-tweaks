@@ -1,12 +1,12 @@
-// CornerMenu 0.14 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Improvements in 0.14 (based on ArcProbe 1.4 iOS 27.0.1 live diagnostics):
-//   - New "自动自适应" (Auto Adaptive) liquid glass mode (default):
-//     samples real-time GPU pixel luminance in the exact menu popup region via an invisible
-//     passthrough _UILumaTrackingBackdropView window (level 1990, below menu level 2000),
-//     with Home Screen _UILegibilitySettings & foreground FBScene fallbacks.
-//     * Light background -> high-contrast dark liquid glass
-//     * Dark background  -> luminous clear translucent liquid glass
-//   - Verified working in 0.13: Face ID Home return, Scroll-to-Top, PrevApp, CC/NC/Ringer.
+// CornerMenu 0.15 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Improvements in 0.15:
+//   - Fix touch-blocking bug after menu dismissal: lumaWin now stays hidden (hidden=true,
+//     paused=true) at all times when the menu is closed, eliminating cross-process hit-test
+//     interception in the menu popup area.
+//   - On-demand GPU luma sampling: openMenu applies an instant initial adaptive theme
+//     (Home legibility / FBScene statusBarStyle / userInterfaceStyle), briefly arms lumaWin
+//     strictly during the open gesture to live-refine from real GPU pixel luma, and
+//     synchronously hides & pauses lumaWin on line 1 of closeMenu().
 
 const ACTIONS = [
   { id: "home",       symbol: "house.fill",           name: "Home" },
@@ -47,12 +47,13 @@ let loggedGlass = false, loggedAnim = false;
 // Real-time menu-region GPU luminance sensor state (auto-adaptive glass)
 let lumaWin = null, lumaView = null;
 let lumaHooked = false;
+let menuIsOpen = false;
 let lastRegionLuma = null;
 let adaptiveIsLight = false;
 let adaptiveDecided = false;
 let lumaLogCount = 0;
-let activeGlassMode = "normal"; // "normal" | "clear" | "dark"
-let fxPalettes = null;          // cached { normal, clear, dark } UIGlassEffect triples
+let activeGlassMode = "normal"; // "normal" | "clear" | "autoClear" | "dark"
+let fxPalettes = null;          // cached { normal, clear, autoClear, dark } UIGlassEffect triples
 
 // Persisted user configuration: { order: string[], apps: [{bundle, name}], hidden: {id: bool} }
 let userConfig = null;
@@ -1453,25 +1454,30 @@ function menuPopupRegionRect() {
   return [x, y, w, h];
 }
 
-function destroyLumaSensor() {
+function pauseAndHideLumaSensor() {
   if (lumaView) {
     try { if (lumaView.respondsToSelector_("setPaused:")) lumaView.setPaused_(true); } catch (e) {}
-    try { lumaView.removeFromSuperview(); } catch (e) {}
-    lumaView = null;
   }
   if (lumaWin) {
     try { lumaWin.setHidden_(true); } catch (e) {}
-    lumaWin = null;
   }
-  lastRegionLuma = null;
 }
 
-function syncLumaSensor() {
-  const wantAuto = (glassStyle() === "自动自适应");
-  if (!wantAuto) {
-    if (lumaView) { try { lumaView.setPaused_(true); } catch (e) {} }
-    if (lumaWin)  { try { lumaWin.setHidden_(true); } catch (e) {} }
-    return;
+function destroyLumaSensor() {
+  pauseAndHideLumaSensor();
+  if (lumaView) {
+    try { lumaView.removeFromSuperview(); } catch (e) {}
+    lumaView = null;
+  }
+  lumaWin = null;
+  lastRegionLuma = null;
+  adaptiveDecided = false;
+}
+
+function ensureLumaSensor() {
+  if (glassStyle() !== "自动自适应") {
+    pauseAndHideLumaSensor();
+    return false;
   }
 
   const rect = menuPopupRegionRect();
@@ -1479,16 +1485,15 @@ function syncLumaSensor() {
     try {
       lumaWin.setFrame_(rect);
       lumaView.setFrame_([0, 0, rect[2], rect[3]]);
-      lumaWin.setHidden_(false);
-      if (lumaView.respondsToSelector_("setPaused:")) lumaView.setPaused_(false);
+      if (!menuIsOpen) pauseAndHideLumaSensor();
     } catch (e) {}
-    return;
+    return true;
   }
 
   const LumaCls = cls("_UILumaTrackingBackdropView");
   if (!LumaCls) {
     log("[CornerMenu] luma sensor: _UILumaTrackingBackdropView unavailable (using scene/wallpaper fallback)");
-    return;
+    return false;
   }
 
   step("luma sensor", () => {
@@ -1503,7 +1508,19 @@ function syncLumaSensor() {
               lastRegionLuma = val;
               if (lumaLogCount < 4) {
                 lumaLogCount++;
-                log("[CornerMenu] gpuLuma update=" + val.toFixed(3));
+                log("[CornerMenu] gpuLuma update=" + val.toFixed(3) + " open=" + menuIsOpen);
+              }
+              if (menuIsOpen && glassStyle() === "自动自适应") {
+                const isLight = (val >= 0.55) ? true : ((val <= 0.45) ? false : (adaptiveDecided ? adaptiveIsLight : val >= 0.50));
+                adaptiveIsLight = isLight;
+                adaptiveDecided = true;
+                const wantMode = isLight ? "dark" : "autoClear";
+                if (wantMode !== activeGlassMode) {
+                  applyThemeToAllItems(wantMode);
+                  refreshAllButtonVisuals();
+                  log("[CornerMenu] adaptive gpuLuma live switch: luma=" + val.toFixed(3) +
+                      " -> " + (isLight ? "darkGlass" : "lightGlass"));
+                }
               }
             }
           }
@@ -1517,6 +1534,11 @@ function syncLumaSensor() {
     lumaWin.setUserInteractionEnabled_(false);
     lumaWin.setBackgroundColor_(C.clear);
     lumaWin.setOpaque_(false);
+    try {
+      if (lumaWin.layer() && lumaWin.layer().respondsToSelector_("setAllowsHitTesting:")) {
+        lumaWin.layer().setAllowsHitTesting_(false);
+      }
+    } catch (e) {}
     const sc = activeScene();
     if (sc) lumaWin.setWindowScene_(sc);
     lumaWin.setRootViewController_(cls("UIViewController").alloc().init());
@@ -1526,8 +1548,22 @@ function syncLumaSensor() {
     lumaView.setBackgroundColor_(C.clear);
     lumaView.setOpaque_(false);
     lumaWin.addSubview_(lumaView);
-    lumaWin.setHidden_(false);
 
+    // IMPORTANT: Keep hidden & paused whenever the menu is closed so touches ALWAYS pass through!
+    if (lumaView.respondsToSelector_("setPaused:")) lumaView.setPaused_(true);
+    lumaWin.setHidden_(true);
+    log("[CornerMenu] luma sensor prepared (hidden until open) rect=" + JSON.stringify(rect));
+  });
+  return !!(lumaWin && lumaView);
+}
+
+function activateLumaSensorForOpen() {
+  if (!ensureLumaSensor() || !lumaWin || !lumaView) return;
+  try {
+    const rect = menuPopupRegionRect();
+    lumaWin.setFrame_(rect);
+    lumaView.setFrame_([0, 0, rect[2], rect[3]]);
+    lumaWin.setHidden_(false);
     try {
       if (lumaView.respondsToSelector_("_backdropLayer")) {
         const bl = lumaView._backdropLayer();
@@ -1537,11 +1573,28 @@ function syncLumaSensor() {
     if (lumaView.respondsToSelector_("unpauseAfterSeedingWithLumaLevel:")) {
       try { lumaView.unpauseAfterSeedingWithLumaLevel_(0); } catch (e) {}
     }
-    if (lumaView.respondsToSelector_("setPaused:")) {
-      lumaView.setPaused_(false);
-    }
-    log("[CornerMenu] luma sensor armed rect=" + JSON.stringify(rect));
-  });
+    if (lumaView.respondsToSelector_("setPaused:")) lumaView.setPaused_(false);
+  } catch (e) {
+    pauseAndHideLumaSensor();
+  }
+}
+
+function syncLumaSensor() {
+  if (glassStyle() !== "自动自适应") {
+    pauseAndHideLumaSensor();
+  } else {
+    ensureLumaSensor();
+  }
+}
+
+function refreshAllButtonVisuals() {
+  const anySel = (highlighted >= 0) || (highlighted === EXIT_IDX);
+  for (let i = 0; i < btnItems.length; i++) {
+    applyButtonVisual(btnItems[i], i === highlighted, anySel, false);
+  }
+  if (exitItem) {
+    applyButtonVisual(exitItem, highlighted === EXIT_IDX, anySel, false);
+  }
 }
 
 function detectMenuRegionIsLight() {
@@ -1554,9 +1607,11 @@ function detectMenuRegionIsLight() {
     return { isLight: adaptiveIsLight, via: "gpuLuma(" + lastRegionLuma.toFixed(3) + ")" };
   }
 
-  // 2) _UILumaTrackingBackdropView discrete luminance level (1=Dark, 2=Light)
+  // 2) _UILumaTrackingBackdropView discrete luminance level (only when actively running, 1=Dark, 2=Light)
   try {
-    if (lumaView && lumaView.respondsToSelector_("backgroundLuminanceLevel")) {
+    if (lumaView &&
+        (!lumaView.respondsToSelector_("isPaused") || !lumaView.isPaused()) &&
+        lumaView.respondsToSelector_("backgroundLuminanceLevel")) {
       const lvl = Number(lumaView.backgroundLuminanceLevel());
       if (lvl === 2) { adaptiveIsLight = true;  return { isLight: true,  via: "lumaLevel(2)" }; }
       if (lvl === 1) { adaptiveIsLight = false; return { isLight: false, via: "lumaLevel(1)" }; }
@@ -2082,14 +2137,21 @@ function buildButtons() {
 function openMenu(isPreview) {
   if (!win || !btnItems.length) return;
   animGen++;
+  menuIsOpen = true;
   computeSlots();
 
   if (glassStyle() === "自动自适应") {
+    // Reset stale luma from previous app/page before fresh on-demand sampling
+    lastRegionLuma = null;
+    adaptiveDecided = false;
     const det = detectMenuRegionIsLight();
     const targetMode = det.isLight ? "dark" : "autoClear";
     applyThemeToAllItems(targetMode);
+    activateLumaSensorForOpen();
     log("[CornerMenu] adaptive glass: bg=" + (det.isLight ? "light" : "dark") +
         " -> " + (det.isLight ? "darkGlass" : "lightGlass") + " via " + det.via);
+  } else {
+    pauseAndHideLumaSensor();
   }
 
   win.setHidden_(false);
@@ -2203,6 +2265,8 @@ function updateHighlight(newIdx, silent) {
 }
 
 function closeMenu(triggeredIdx) {
+  menuIsOpen = false;
+  pauseAndHideLumaSensor();
   if (!win) return;
   animGen++;
   const gen = animGen;
@@ -2305,6 +2369,7 @@ function configureRecognizerEdges() {
 
 function cleanupPrevious() {
   animGen++;
+  menuIsOpen = false;
   destroyManager();
   destroyLumaSensor();
   fxPalettes = null;
@@ -2395,7 +2460,7 @@ function setup() {
   initHaptics();
   buildButtons();
   openMenu(true);
-  log("[CornerMenu] ==== ready 0.14: trigger=" + triggerPos() + " glass=" + glassStyle() + " apps=" + userConfig.apps.length + " ====");
+  log("[CornerMenu] ==== ready 0.15: trigger=" + triggerPos() + " glass=" + glassStyle() + " apps=" + userConfig.apps.length + " ====");
 }
 
 function teardown() {

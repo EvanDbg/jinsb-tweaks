@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.14",
+   "version": "0.15",
    "author": "Evan",
-   "description": "Liquid-glass corner arc menu (0.14: real-time menu-region GPU luminance adaptive liquid glass — dark glass on light backgrounds, clear light glass on dark backgrounds).",
+   "description": "Liquid-glass corner arc menu (0.15: fix menu-region touch blocking after dismissal by activating GPU luma sensor strictly while menu is open and hiding immediately on close).",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.14.json",
-   "sha256": "9075b197ca098bf58826b6a6ffbf27d92fdbb48185f8d5ad3002c14d2863a8ff"
+   "file": "packages/com.evan.cornermenu-0.15.json",
+   "sha256": "42375aa4310bd707936d0add5bacfb80864f13c167b6392012ae73a5ee671944"
   }
  ]
 }

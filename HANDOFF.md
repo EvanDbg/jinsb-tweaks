@@ -22,7 +22,7 @@
 - 源里三个插件：
   - **ArcProbe 1.4**：只读探查第五轮（背景明暗自适应：`_UILumaTrackingBackdropView` / `MTLumaDodgePillView` / `SBHomeGrabberView` GPU 区域亮度、`SBWallpaperController` / `PBUIWallpaperController` / `_UILegibilitySettings`、前景 `FBScene` `userInterfaceStyle` & `statusBarStyle`）
   - **ArcTest 0.2**：JS 可行性原型，已证明全链通，可留作参考
-  - **CornerMenu 0.14**：正式版当前版本（新增「自动自适应」弹出区域背景明暗液态玻璃：通过菜单下方 level 1990 透明 `_UILumaTrackingBackdropView` GPU 实时采样右下角弹出区像素亮度，浅底自动切深色液态玻璃、深底自动切浅色透明液态玻璃，带桌面壁纸 `_UILegibilitySettings` 与前台 `FBScene` 多级兜底；已真机验证 Home / 回顶部 / 上个App 全部好用）
+  - **CornerMenu 0.15**：正式版当前版本（修复 0.14 菜单消失后弹出区域无法点击的 Bug：将 GPU 采样窗口 `lumaWin` 改为菜单关闭时完全隐藏暂停、仅在菜单打开瞬间按需激活采样并在 `closeMenu` 首行同步隐藏；保留弹出区域自适应液态玻璃与全部已验证功能）
 
 用户实测反馈（按时间）：
 1. 0.1 左下角底边触发：触发困难（与 Home 手势抢）、没看到图标。
