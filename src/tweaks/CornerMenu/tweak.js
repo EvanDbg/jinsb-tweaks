@@ -1,9 +1,13 @@
-// CornerMenu 0.10 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Improvements in 0.10:
-//   - Streamlined native Button & App Manager panel (no installed-app search picker):
-//     1) Drag-to-reorder ALL buttons (built-in actions + dynamic custom apps) with live persistence
-//     2) Dynamic unlimited custom apps (add/delete freely by Bundle ID, optional name, clipboard paste)
-//   - Persists configuration in SpringBoard NSUserDefaults ("com.evan.cornermenu.config.v1")
+// CornerMenu 0.11 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Improvements in 0.11:
+//   - Fix manager panel freeze completely:
+//     * Match ClipLog's proven iOS 27 UIWindow setup (level 1101, card-sized window,
+//       NO setRootViewController_, NO makeKeyAndVisible())
+//     * Replace UITableView editing mode with pure UIScrollView + UIView rows using
+//       only fast void (v24@0:8@16) callbacks
+//     * Smooth drag-to-reorder on each row's ≡ grip handle + 1-tap ↑/↓ buttons
+//     * Dynamic unlimited custom apps via 1-tap clipboard paste in panel OR auto-append
+//       from jinsb Settings native text field (zero SpringBoard keyboard lockups)
 
 const ACTIONS = [
   { id: "home",       symbol: "house.fill",           name: "Home" },
@@ -45,12 +49,12 @@ let userConfig = null;
 let lastOpenMgrPref = null;
 let lastBtnPrefs = {};
 
-// Visual Manager panel state
-let mgrWin = null, mgrCard = null, mgrTable = null, mgrHandler = null;
-let mgrBackBtn = null, mgrTitleLbl = null, mgrDoneBtn = null;
-let mgrMainBar = null, mgrHintLbl = null;
-let mgrManualBox = null, mgrManualId = null, mgrManualName = null, mgrManualStatus = null;
-let mgrMode = "main";        // "main" | "add"
+// Visual Manager panel state (freeze-free ClipLog-style floating card + UIScrollView)
+const MGR_ROW_H = 56;
+let mgrWin = null, mgrCard = null, mgrScroll = null, mgrHandler = null;
+let mgrTitleLbl = null, mgrStatusLbl = null;
+let mgrRowViews = [];        // ordered row objects aligned with userConfig.order
+let dragState = null;        // { idx, origY, rowObj } during active ≡ handle drag
 let iconCache = {};          // bundleId -> UIImage
 
 // Retained UIColor palette (prevents temporary UIColor autorelease before CGColor use)
@@ -75,8 +79,11 @@ function initColors() {
     black:           UC.blackColor(),
     dimBackdrop:     rgba(0.0, 0.0, 0.0, 0.48),
     cardBorder:      rgba(1.0, 1.0, 1.0, 0.24),
-    pillBg:          rgba(1.0, 1.0, 1.0, 0.14),
+    rowBg:           rgba(1.0, 1.0, 1.0, 0.08),
+    rowDragBg:       rgba(0.22, 0.58, 1.0, 0.34),
+    pillBg:          rgba(1.0, 1.0, 1.0, 0.15),
     pillBlue:        rgba(0.18, 0.56, 1.0, 0.88),
+    pillRed:         rgba(0.92, 0.26, 0.30, 0.82),
     pillActive:      rgba(0.24, 0.62, 1.0, 0.78),
     fieldBg:         rgba(1.0, 1.0, 1.0, 0.13),
     subText:         rgba(1.0, 1.0, 1.0, 0.68),
@@ -365,6 +372,7 @@ function normalizeConfig(cfg) {
     order: Array.isArray(cfg && cfg.order) ? cfg.order.slice() : defaultOrder(),
     apps: Array.isArray(cfg && cfg.apps) ? cfg.apps.filter(a => a && a.bundle) : [],
     hidden: (cfg && cfg.hidden && typeof cfg.hidden === "object") ? Object.assign({}, cfg.hidden) : {},
+    lastManualPref: (cfg && typeof cfg.lastManualPref === "string") ? cfg.lastManualPref : "",
   };
 
   // Deduplicate apps
@@ -378,15 +386,22 @@ function normalizeConfig(cfg) {
     uniqueApps.push(item);
   }
 
-  // Merge any manual entries from jinsb "customApp" text pref
-  for (const m of parseAppEntriesText(pref("customApp"))) {
-    const key = m.bundle.toLowerCase();
-    if (!appMap[key]) {
-      appMap[key] = m;
-      uniqueApps.push(m);
-    } else if (m.name && !appMap[key].name) {
-      appMap[key].name = m.name;
+  // Only append from jinsb "customApp" text pref when its text actually changes
+  // (so deleting an app in the panel stays deleted even if the text box still holds old text)
+  const curManual = String(pref("customApp") || "").trim();
+  if (curManual && curManual !== clean.lastManualPref) {
+    clean.lastManualPref = curManual;
+    for (const m of parseAppEntriesText(curManual)) {
+      const key = m.bundle.toLowerCase();
+      if (!appMap[key]) {
+        appMap[key] = m;
+        uniqueApps.push(m);
+      } else if (m.name && !appMap[key].name) {
+        appMap[key].name = m.name;
+      }
     }
+  } else if (!curManual && clean.lastManualPref) {
+    clean.lastManualPref = "";
   }
   clean.apps = uniqueApps;
 
@@ -474,7 +489,9 @@ function syncChangedBtnPrefs() {
       changed = true;
     }
   }
-  // Re-normalize to pull in any new manual customApp pref entries
+  const prevManual = userConfig.lastManualPref || "";
+  const curManual = String(pref("customApp") || "").trim();
+  if (curManual !== prevManual) changed = true;
   userConfig = normalizeConfig(userConfig);
   if (changed) saveConfig();
 }
@@ -574,8 +591,8 @@ function getAppIcon(bundleId) {
   return iconCache[bundleId];
 }
 
-// ---------- Native Visual Manager UI (Reorder + Dynamic Add/Delete Apps) ----------
-function makePillBtn(frame, title, bgColor, actionSel) {
+// ---------- Freeze-Free Native Visual Manager (ClipLog-Style Window + UIScrollView) ----------
+function makePillBtn(frame, title, bgColor, actionSel, tag) {
   const C = initColors();
   const b = cls("UIButton").buttonWithType_(1);
   b.setFrame_(frame);
@@ -584,41 +601,249 @@ function makePillBtn(frame, title, bgColor, actionSel) {
   b.setBackgroundColor_(bgColor);
   b.layer().setCornerRadius_(frame[3] / 2);
   b.setClipsToBounds_(true);
-  try { b.titleLabel().setFont_(cls("UIFont").systemFontOfSize_weight_(13, 0.23)); } catch (e) {}
+  if (tag !== undefined) b.setTag_(tag);
+  try { b.titleLabel().setFont_(cls("UIFont").systemFontOfSize_weight_(12.5, 0.23)); } catch (e) {}
   if (mgrHandler && actionSel) {
     b.addTarget_action_forControlEvents_(mgrHandler, actionSel, 64);
   }
   return b;
 }
 
-function setManagerMode(mode) {
-  mgrMode = mode;
-  if (!mgrCard) return;
-  try { mgrWin.endEditing_(true); } catch (e) {}
+function setMgrStatus(text, isHighlight) {
+  if (!mgrStatusLbl) return;
+  const C = initColors();
+  mgrStatusLbl.setText_(text);
+  mgrStatusLbl.setTextColor_(isHighlight ? C.greenText : C.hintText);
+}
 
-  const CW = device.width - 28;
-  const CH = device.height - 110;
-
-  const isMain = mode === "main";
-  const isAdd  = mode === "add";
-
-  mgrBackBtn.setHidden_(isMain);
-  mgrMainBar.setHidden_(!isMain);
-  mgrHintLbl.setHidden_(!isMain);
-  mgrManualBox.setHidden_(!isAdd);
-  mgrTable.setHidden_(isAdd);
-
-  if (isMain) {
+function updateRowLabelsAndTags() {
+  for (let i = 0; i < mgrRowViews.length; i++) {
+    const r = mgrRowViews[i];
+    const id = userConfig.order[i];
+    const def = getButtonDef(id);
+    if (!def) continue;
+    const vis = isButtonVisible(id);
+    r.id = id;
+    r.titleLbl.setText_("#" + (i + 1) + "  " + def.name);
+    const subPrefix = def.bundle ? def.bundle : "内置功能";
+    r.subLbl.setText_(subPrefix + (vis ? " · 显示中" : " · 已隐藏"));
+    r.subLbl.setTextColor_(vis ? initColors().greenText : initColors().hintText);
+    r.toggleBtn.setTitle_forState_(vis ? "隐藏" : "显示", 0);
+    r.toggleBtn.setTag_(1000 + i);
+    r.upBtn.setTag_(2000 + i);
+    r.downBtn.setTag_(3000 + i);
+    if (r.delBtn) r.delBtn.setTag_(4000 + i);
+    r.grip.setTag_(5000 + i);
+  }
+  if (mgrTitleLbl) {
     mgrTitleLbl.setText_("按钮排序与管理 (" + userConfig.order.length + ")");
-    mgrTable.setFrame_([0, 124, CW, CH - 124]);
-    mgrTable.setEditing_(true);
-    mgrTable.setAllowsSelectionDuringEditing_(true);
-    mgrTable.reloadData();
-  } else if (isAdd) {
-    mgrTitleLbl.setText_("添加自定义应用");
-    try { mgrManualId.setText_(""); mgrManualName.setText_(""); } catch (e) {}
-    mgrManualStatus.setText_("可动态添加任意多个应用；支持逗号一次填写多个 Bundle ID");
-    mgrManualStatus.setTextColor_(initColors().subText);
+  }
+}
+
+function layoutMgrRows(skipIdx, animate) {
+  const CW = device.width - 28;
+  const RW = CW - 20;
+  for (let i = 0; i < mgrRowViews.length; i++) {
+    if (i === skipIdx) continue;
+    const r = mgrRowViews[i];
+    const targetCY = i * MGR_ROW_H + (MGR_ROW_H - 6) / 2 + 3;
+    const prevCY = r.cy;
+    r.cy = targetCY;
+    r.rowView.setCenter_([10 + RW / 2, targetCY]);
+    if (animate && Math.abs(targetCY - prevCY) > 0.5) {
+      attachAnim(r.rowView.layer(), "position.y", prevCY, targetCY, "mgr_y", {
+        spring: true, mass: 0.75, stiffness: 420, damping: 26, duration: 0.18,
+      });
+    }
+  }
+  if (mgrScroll) {
+    const contentH = Math.max(120, mgrRowViews.length * MGR_ROW_H + 16);
+    mgrScroll.setContentSize_([CW, contentH]);
+  }
+}
+
+function rebuildManagerRows() {
+  if (!mgrScroll || !userConfig) return;
+  dragState = null;
+  for (const r of mgrRowViews) {
+    try { r.rowView.removeFromSuperview(); } catch (e) {}
+  }
+  mgrRowViews = [];
+
+  const C = initColors();
+  const CW = device.width - 28;
+  const RW = CW - 20;
+  const RH = MGR_ROW_H - 6;
+
+  for (let i = 0; i < userConfig.order.length; i++) {
+    const id = userConfig.order[i];
+    const def = getButtonDef(id);
+    if (!def) continue;
+    const isCustom = !!def.bundle;
+    const cy = i * MGR_ROW_H + RH / 2 + 3;
+
+    const rowView = cls("UIView").alloc().initWithFrame_([10, i * MGR_ROW_H + 3, RW, RH]);
+    rowView.setBounds_([0, 0, RW, RH]);
+    rowView.setCenter_([10 + RW / 2, cy]);
+    rowView.setBackgroundColor_(C.rowBg);
+    rowView.layer().setCornerRadius_(14);
+    rowView.setClipsToBounds_(true);
+
+    // Left ≡ drag grip (dedicated UIPanGestureRecognizer so scrolling never conflicts)
+    const grip = cls("UIView").alloc().initWithFrame_([0, 0, 38, RH]);
+    grip.setTag_(5000 + i);
+    const gripLbl = cls("UILabel").alloc().initWithFrame_([0, 0, 38, RH]);
+    gripLbl.setText_("≡");
+    gripLbl.setTextAlignment_(1);
+    gripLbl.setTextColor_(C.subText);
+    gripLbl.setFont_(cls("UIFont").systemFontOfSize_weight_(20, 0.23));
+    grip.addSubview_(gripLbl);
+    const pan = cls("UIPanGestureRecognizer").alloc().initWithTarget_action_(mgrHandler, "cm_drag:");
+    grip.addGestureRecognizer_(pan);
+    rowView.addSubview_(grip);
+
+    // Icon
+    const iv = cls("UIImageView").alloc().initWithFrame_([40, (RH - 30) / 2, 30, 30]);
+    iv.setContentMode_(1);
+    if (isCustom) {
+      const img = getAppIcon(def.bundle) || cls("UIImage").systemImageNamed_("app.fill");
+      if (img) iv.setImage_(img);
+      iv.setTintColor_(C.white);
+      iv.layer().setCornerRadius_(7);
+      iv.setClipsToBounds_(true);
+    } else {
+      const img = cls("UIImage").systemImageNamed_(def.symbol);
+      if (img) iv.setImage_(img);
+      iv.setTintColor_(C.white);
+    }
+    rowView.addSubview_(iv);
+
+    // Right controls: [↑] [↓] [显/隐] ([删] for custom apps)
+    const rightSpace = isCustom ? 156 : 114;
+    const textW = Math.max(80, RW - 78 - rightSpace);
+
+    const titleLbl = cls("UILabel").alloc().initWithFrame_([78, 6, textW, 20]);
+    titleLbl.setTextColor_(C.white);
+    titleLbl.setFont_(cls("UIFont").systemFontOfSize_weight_(14, 0.23));
+    rowView.addSubview_(titleLbl);
+
+    const subLbl = cls("UILabel").alloc().initWithFrame_([78, 27, textW, 16]);
+    subLbl.setFont_(cls("UIFont").systemFontOfSize_(11));
+    rowView.addSubview_(subLbl);
+
+    let rx = RW - 8;
+    let delBtn = null;
+    if (isCustom) {
+      rx -= 38;
+      delBtn = makePillBtn([rx, (RH - 26) / 2, 38, 26], "删", C.pillRed, "cm_rowBtn:", 4000 + i);
+      rowView.addSubview_(delBtn);
+      rx -= 5;
+    }
+    rx -= 44;
+    const toggleBtn = makePillBtn([rx, (RH - 26) / 2, 44, 26], "隐藏", C.pillBg, "cm_rowBtn:", 1000 + i);
+    rowView.addSubview_(toggleBtn);
+    rx -= 5;
+    rx -= 28;
+    const downBtn = makePillBtn([rx, (RH - 26) / 2, 28, 26], "↓", C.pillBg, "cm_rowBtn:", 3000 + i);
+    rowView.addSubview_(downBtn);
+    rx -= 4;
+    rx -= 28;
+    const upBtn = makePillBtn([rx, (RH - 26) / 2, 28, 26], "↑", C.pillBg, "cm_rowBtn:", 2000 + i);
+    rowView.addSubview_(upBtn);
+
+    mgrScroll.addSubview_(rowView);
+    mgrRowViews.push({ id, rowView, grip, titleLbl, subLbl, toggleBtn, upBtn, downBtn, delBtn, cy });
+  }
+
+  updateRowLabelsAndTags();
+  layoutMgrRows(-1, false);
+}
+
+function swapRows(fromIdx, toIdx) {
+  if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 ||
+      fromIdx >= userConfig.order.length || toIdx >= userConfig.order.length) return;
+  const [movedId] = userConfig.order.splice(fromIdx, 1);
+  userConfig.order.splice(toIdx, 0, movedId);
+  const [movedRow] = mgrRowViews.splice(fromIdx, 1);
+  mgrRowViews.splice(toIdx, 0, movedRow);
+  updateRowLabelsAndTags();
+}
+
+function handleRowDrag(g) {
+  if (!g || !mgrScroll) return;
+  const st = Number(g.state());
+  if (st === 1) {
+    const tag = Number(g.view().tag());
+    const idx = tag - 5000;
+    if (idx < 0 || idx >= mgrRowViews.length) return;
+    const rowObj = mgrRowViews[idx];
+    dragState = { idx, startCY: rowObj.cy, rowObj };
+    try { mgrScroll.setScrollEnabled_(false); } catch (e) {}
+    try { mgrScroll.bringSubviewToFront_(rowObj.rowView); } catch (e) {}
+    rowObj.rowView.setBackgroundColor_(initColors().rowDragBg);
+    rowObj.rowView.setTransform_([1.03, 0, 0, 1.03, 0, 0]);
+    hapticOpen();
+  } else if (st === 2 && dragState) {
+    const tr = g.translationInView_(mgrScroll);
+    const dy = Array.isArray(tr) && tr.length >= 2 ? tr[1] : 0;
+    const CW = device.width - 28, RW = CW - 20;
+    const maxCY = (mgrRowViews.length - 1) * MGR_ROW_H + (MGR_ROW_H - 6) / 2 + 3;
+    const newCY = Math.max(24, Math.min(maxCY, dragState.startCY + dy));
+    dragState.rowObj.cy = newCY;
+    dragState.rowObj.rowView.setCenter_([10 + RW / 2, newCY]);
+
+    const targetIdx = Math.max(0, Math.min(mgrRowViews.length - 1, Math.floor(newCY / MGR_ROW_H)));
+    if (targetIdx !== dragState.idx) {
+      swapRows(dragState.idx, targetIdx);
+      dragState.idx = targetIdx;
+      layoutMgrRows(dragState.idx, true);
+      hapticSelect();
+    }
+  } else if ((st === 3 || st === 4 || st === 5) && dragState) {
+    const rowObj = dragState.rowObj;
+    dragState = null;
+    try { mgrScroll.setScrollEnabled_(true); } catch (e) {}
+    rowObj.rowView.setBackgroundColor_(initColors().rowBg);
+    rowObj.rowView.setTransform_([1, 0, 0, 1, 0, 0]);
+    layoutMgrRows(-1, true);
+    saveConfig();
+    if (win) buildButtons();
+    hapticConfirm();
+    setMgrStatus("排序已保存（共 " + userConfig.order.length + " 项）", true);
+  }
+}
+
+function handleRowButton(sender) {
+  if (!sender || !userConfig) return;
+  const tag = Number(sender.tag());
+  const kind = Math.floor(tag / 1000);
+  const idx = tag % 1000;
+  if (idx < 0 || idx >= userConfig.order.length) return;
+  const id = userConfig.order[idx];
+
+  if (kind === 1) {
+    userConfig.hidden[id] = isButtonVisible(id);
+    saveConfig();
+    if (win) buildButtons();
+    updateRowLabelsAndTags();
+    hapticSelect();
+  } else if (kind === 2 && idx > 0) {
+    swapRows(idx, idx - 1);
+    layoutMgrRows(-1, true);
+    saveConfig();
+    if (win) buildButtons();
+    hapticSelect();
+  } else if (kind === 3 && idx < userConfig.order.length - 1) {
+    swapRows(idx, idx + 1);
+    layoutMgrRows(-1, true);
+    saveConfig();
+    if (win) buildButtons();
+    hapticSelect();
+  } else if (kind === 4 && id && id.startsWith("app:")) {
+    removeDynamicApp(id.slice(4));
+    rebuildManagerRows();
+    hapticSelect();
+    setMgrStatus("已删除应用：" + id.slice(4), true);
   }
 }
 
@@ -628,132 +853,36 @@ function ensureManagerHandler() {
     log("[CornerMenu] manager UI requires resident mode (newClass)");
     return null;
   }
-  const MgrCls = newClass("CornerMenuManagerDelegate", "NSObject", {
+  const MgrCls = newClass("CornerMenuPanelHandler", "NSObject", {
     "cm_close:": ["v24@0:8@16", () => closeManager(true)],
-    "cm_back:": ["v24@0:8@16", () => setManagerMode("main")],
-    "cm_openAdd:": ["v24@0:8@16", () => setManagerMode("add")],
-    "cm_resetOrder:": ["v24@0:8@16", () => {
+    "cm_pasteAdd:": ["v24@0:8@16", () => {
+      try {
+        const pb = cls("UIPasteboard").generalPasteboard();
+        const txt = pb ? String(pb.string() || "").trim() : "";
+        const entries = parseAppEntriesText(txt);
+        if (!entries.length) {
+          setMgrStatus("剪贴板为空：先复制 Bundle ID（如 com.tencent.xin），或去 jinsb 设置页输入", false);
+          return;
+        }
+        for (const e of entries) addDynamicApp(e.bundle, e.name);
+        rebuildManagerRows();
+        hapticConfirm();
+        setMgrStatus("已动态添加 " + entries.length + " 个应用：" + entries.map(e => e.bundle).join(", "), true);
+      } catch (e) {
+        setMgrStatus("粘贴添加失败: " + e, false);
+      }
+    }],
+    "cm_reset:": ["v24@0:8@16", () => {
       userConfig.order = defaultOrder();
       userConfig = normalizeConfig(userConfig);
       saveConfig();
       if (win) buildButtons();
+      rebuildManagerRows();
       hapticSelect();
-      setManagerMode("main");
+      setMgrStatus("已重置默认排序", true);
     }],
-    "cm_pasteBundle:": ["v24@0:8@16", () => {
-      try {
-        const pb = cls("UIPasteboard").generalPasteboard();
-        const txt = pb ? String(pb.string() || "").trim() : "";
-        if (txt) {
-          mgrManualId.setText_(txt);
-          mgrManualStatus.setText_("已从剪贴板填入：" + txt);
-          mgrManualStatus.setTextColor_(initColors().greenText);
-        } else {
-          mgrManualStatus.setText_("剪贴板为空，请先复制 Bundle ID 或直接输入");
-        }
-      } catch (e) {
-        mgrManualStatus.setText_("读取剪贴板失败: " + e);
-      }
-    }],
-    "cm_confirmAdd:": ["v24@0:8@16", () => {
-      let bid = "", cname = "";
-      try { bid = String(mgrManualId.text() || "").trim(); } catch (e) {}
-      try { cname = String(mgrManualName.text() || "").trim(); } catch (e) {}
-      if (!bid) {
-        mgrManualStatus.setText_("请输入 Bundle ID（例如 com.tencent.xin）");
-        return;
-      }
-      const entries = parseAppEntriesText(cname ? (bid + "=" + cname) : bid);
-      for (const e of entries) addDynamicApp(e.bundle, e.name);
-      hapticConfirm();
-      setManagerMode("main");
-    }],
-    "textFieldShouldReturn:": ["B24@0:8@16", (self, orig, tf) => {
-      try { tf.resignFirstResponder(); } catch (e) {}
-      return true;
-    }],
-    "numberOfSectionsInTableView:": ["q24@0:8@16", () => 1],
-    "tableView:numberOfRowsInSection:": ["q32@0:8@16q24", () => {
-      return userConfig ? userConfig.order.length : 0;
-    }],
-    "tableView:cellForRowAtIndexPath:": ["@32@0:8@16@24", (self, orig, tv, ip) => {
-      const C = initColors();
-      const row = Number(ip.row());
-      const reuse = "cm_main";
-      let cell = tv.dequeueReusableCellWithIdentifier_(reuse);
-      if (!cell) {
-        cell = cls("UITableViewCell").alloc().initWithStyle_reuseIdentifier_(3, reuse);
-        cell.setBackgroundColor_(C.clear);
-        cell.textLabel().setTextColor_(C.white);
-        cell.textLabel().setFont_(cls("UIFont").systemFontOfSize_weight_(15, 0.23));
-        cell.detailTextLabel().setFont_(cls("UIFont").systemFontOfSize_(12));
-        cell.setSelectionStyle_(1);
-      }
-
-      const id = userConfig.order[row];
-      const def = getButtonDef(id);
-      if (!def) return cell;
-      const vis = isButtonVisible(id);
-      cell.textLabel().setText_("#" + (row + 1) + "  " + def.name);
-      const subPrefix = def.bundle ? def.bundle : "内置功能";
-      cell.detailTextLabel().setText_(subPrefix + (vis ? " · ✓ 显示中" : " · ○ 已隐藏"));
-      cell.detailTextLabel().setTextColor_(vis ? C.greenText : C.hintText);
-      cell.setAccessoryType_(0);
-
-      const iv = cell.imageView();
-      if (def.bundle) {
-        const img = getAppIcon(def.bundle) || cls("UIImage").systemImageNamed_("app.fill");
-        iv.setImage_(img);
-        iv.layer().setCornerRadius_(8);
-        iv.setClipsToBounds_(true);
-      } else {
-        iv.setImage_(cls("UIImage").systemImageNamed_(def.symbol));
-        iv.setTintColor_(C.white);
-        iv.layer().setCornerRadius_(0);
-      }
-      return cell;
-    }],
-    "tableView:didSelectRowAtIndexPath:": ["v32@0:8@16@24", (self, orig, tv, ip) => {
-      const row = Number(ip.row());
-      try { tv.deselectRowAtIndexPath_animated_(ip, true); } catch (e) {}
-      if (mgrMode !== "main") return;
-      const id = userConfig.order[row];
-      if (!id) return;
-      userConfig.hidden[id] = isButtonVisible(id);
-      saveConfig();
-      if (win) buildButtons();
-      hapticSelect();
-      tv.reloadData();
-    }],
-    "tableView:canEditRowAtIndexPath:": ["B32@0:8@16@24", () => mgrMode === "main"],
-    "tableView:canMoveRowAtIndexPath:": ["B32@0:8@16@24", () => mgrMode === "main"],
-    "tableView:shouldIndentWhileEditingRowAtIndexPath:": ["B32@0:8@16@24", () => false],
-    "tableView:editingStyleForRowAtIndexPath:": ["q32@0:8@16@24", (self, orig, tv, ip) => {
-      if (mgrMode !== "main") return 0;
-      const id = userConfig.order[Number(ip.row())];
-      return (id && id.startsWith("app:")) ? 1 : 0;
-    }],
-    "tableView:commitEditingStyle:forRowAtIndexPath:": ["v40@0:8@16q24@32", (self, orig, tv, style, ip) => {
-      if (mgrMode !== "main" || Number(style) !== 1) return;
-      const id = userConfig.order[Number(ip.row())];
-      if (id && id.startsWith("app:")) {
-        removeDynamicApp(id.slice(4));
-        hapticSelect();
-        mgrTitleLbl.setText_("按钮排序与管理 (" + userConfig.order.length + ")");
-        tv.reloadData();
-      }
-    }],
-    "tableView:moveRowAtIndexPath:toIndexPath:": ["v40@0:8@16@24@32", (self, orig, tv, src, dst) => {
-      if (mgrMode !== "main") return;
-      const from = Number(src.row()), to = Number(dst.row());
-      if (from === to || from < 0 || to < 0 || from >= userConfig.order.length || to >= userConfig.order.length) return;
-      const [moved] = userConfig.order.splice(from, 1);
-      userConfig.order.splice(to, 0, moved);
-      saveConfig();
-      if (win) buildButtons();
-      hapticSelect();
-      after(0.05, () => { if (mgrTable && mgrMode === "main") mgrTable.reloadData(); });
-    }],
+    "cm_rowBtn:": ["v24@0:8@16", (self, orig, sender) => handleRowButton(sender)],
+    "cm_drag:": ["v24@0:8@16", (self, orig, g) => handleRowDrag(g)],
   });
   mgrHandler = MgrCls.alloc().init();
   return mgrHandler;
@@ -764,16 +893,18 @@ function buildManagerWindow() {
   if (!ensureManagerHandler()) return false;
   const C = initColors();
   const W = device.width, H = device.height;
-  const CW = W - 28, CH = H - 110;
+  const CW = W - 28, CH = H - 130;
 
+  // Match ClipLog's proven iOS 27 window setup: level 1101, card-sized, NO rootVC, NO makeKeyAndVisible
   const sc = activeScene();
   mgrWin = sc
     ? cls("UIWindow").alloc().initWithWindowScene_(sc)
-    : cls("UIWindow").alloc().initWithFrame_([0, 0, W, H]);
-  mgrWin.setFrame_([0, 0, W, H]);
-  mgrWin.setWindowLevel_(2050);
-  mgrWin.setBackgroundColor_(C.dimBackdrop);
-  mgrWin.setRootViewController_(cls("UIViewController").alloc().init());
+    : cls("UIWindow").alloc().initWithFrame_([14, 72, CW, CH]);
+  mgrWin.setFrame_([14, 72, CW, CH]);
+  mgrWin.setWindowLevel_(1101);
+  mgrWin.setBackgroundColor_(C.clear);
+  mgrWin.layer().setCornerRadius_(24);
+  mgrWin.setClipsToBounds_(true);
 
   let cardFx = null;
   try {
@@ -782,7 +913,7 @@ function buildManagerWindow() {
     cardFx = cls("UIBlurEffect").effectWithStyle_(2);
   }
   mgrCard = cls("UIVisualEffectView").alloc().initWithEffect_(cardFx);
-  mgrCard.setFrame_([14, 68, CW, CH]);
+  mgrCard.setFrame_([0, 0, CW, CH]);
   mgrCard.layer().setCornerRadius_(24);
   mgrCard.setClipsToBounds_(true);
   mgrCard.layer().setBorderWidth_(1);
@@ -792,90 +923,33 @@ function buildManagerWindow() {
   const cv = mgrCard.contentView();
 
   // Header
-  mgrBackBtn = makePillBtn([14, 13, 68, 30], "← 返回", C.pillBg, "cm_back:");
-  cv.addSubview_(mgrBackBtn);
-
-  mgrTitleLbl = cls("UILabel").alloc().initWithFrame_([86, 12, CW - 172, 32]);
-  mgrTitleLbl.setTextAlignment_(1);
+  mgrTitleLbl = cls("UILabel").alloc().initWithFrame_([16, 14, CW - 92, 30]);
   mgrTitleLbl.setTextColor_(C.white);
   mgrTitleLbl.setFont_(cls("UIFont").systemFontOfSize_weight_(16, 0.3));
   cv.addSubview_(mgrTitleLbl);
 
-  mgrDoneBtn = makePillBtn([CW - 76, 13, 62, 30], "完成", C.pillBlue, "cm_close:");
-  cv.addSubview_(mgrDoneBtn);
+  cv.addSubview_(makePillBtn([CW - 76, 13, 62, 30], "完成", C.pillBlue, "cm_close:"));
 
-  // Main View action bar (2 clean pills: + 添加应用 & 重置顺序)
-  mgrMainBar = cls("UIView").alloc().initWithFrame_([14, 56, CW - 28, 38]);
-  const addW = Math.floor((CW - 28 - 10) * 0.62);
+  // Top action pills: 1-tap paste dynamic add + reset order
+  const addW = Math.floor((CW - 28 - 10) * 0.68);
   const rstW = (CW - 28 - 10) - addW;
-  mgrMainBar.addSubview_(makePillBtn([0, 2, addW, 34], "+ 添加应用（可加多个）", C.pillBlue, "cm_openAdd:"));
-  mgrMainBar.addSubview_(makePillBtn([addW + 10, 2, rstW, 34], "重置顺序", C.pillBg, "cm_resetOrder:"));
-  cv.addSubview_(mgrMainBar);
+  cv.addSubview_(makePillBtn([14, 54, addW, 34], "+ 粘贴添加App（可加多个）", C.pillBlue, "cm_pasteAdd:"));
+  cv.addSubview_(makePillBtn([14 + addW + 10, 54, rstW, 34], "重置顺序", C.pillBg, "cm_reset:"));
 
-  mgrHintLbl = cls("UILabel").alloc().initWithFrame_([14, 98, CW - 28, 22]);
-  mgrHintLbl.setText_("按住右侧 ≡ 拖动排序 · 点行切换显隐 · 自定义App点红圈删除");
-  mgrHintLbl.setTextAlignment_(1);
-  mgrHintLbl.setFont_(cls("UIFont").systemFontOfSize_(11.5));
-  mgrHintLbl.setTextColor_(C.hintText);
-  cv.addSubview_(mgrHintLbl);
+  // Status / hint line
+  mgrStatusLbl = cls("UILabel").alloc().initWithFrame_([14, 94, CW - 28, 28]);
+  mgrStatusLbl.setNumberOfLines_(2);
+  mgrStatusLbl.setTextAlignment_(1);
+  mgrStatusLbl.setFont_(cls("UIFont").systemFontOfSize_(11));
+  mgrStatusLbl.setTextColor_(C.hintText);
+  mgrStatusLbl.setText_("按住左侧 ≡ 上下拖动排序 · 也可用 ↑↓ 微调 · 亦可在jinsb设置页输入Bundle ID追加");
+  cv.addSubview_(mgrStatusLbl);
 
-  // Dynamic Add App form
-  mgrManualBox = cls("UIView").alloc().initWithFrame_([18, 66, CW - 36, CH - 80]);
-  const MW = CW - 36;
-  const lbl1 = cls("UILabel").alloc().initWithFrame_([0, 4, MW, 22]);
-  lbl1.setText_("应用 Bundle ID（必填，可逗号一次填多个）");
-  lbl1.setTextColor_(C.white);
-  lbl1.setFont_(cls("UIFont").systemFontOfSize_weight_(13.5, 0.23));
-  mgrManualBox.addSubview_(lbl1);
-
-  mgrManualId = cls("UITextField").alloc().initWithFrame_([0, 30, MW, 42]);
-  mgrManualId.setBackgroundColor_(C.fieldBg);
-  mgrManualId.setTextColor_(C.white);
-  mgrManualId.setPlaceholder_("例如 com.tencent.xin");
-  mgrManualId.layer().setCornerRadius_(12);
-  mgrManualId.setClearButtonMode_(1);
-  mgrManualId.setAutocorrectionType_(1);
-  mgrManualId.setAutocapitalizationType_(0);
-  mgrManualId.setLeftView_(cls("UIView").alloc().initWithFrame_([0, 0, 12, 42]));
-  mgrManualId.setLeftViewMode_(3);
-  mgrManualId.setDelegate_(mgrHandler);
-  mgrManualBox.addSubview_(mgrManualId);
-
-  const lbl2 = cls("UILabel").alloc().initWithFrame_([0, 88, MW, 22]);
-  lbl2.setText_("自定义显示名称（选填，留空自动识别）");
-  lbl2.setTextColor_(C.white);
-  lbl2.setFont_(cls("UIFont").systemFontOfSize_weight_(13.5, 0.23));
-  mgrManualBox.addSubview_(lbl2);
-
-  mgrManualName = cls("UITextField").alloc().initWithFrame_([0, 114, MW, 42]);
-  mgrManualName.setBackgroundColor_(C.fieldBg);
-  mgrManualName.setTextColor_(C.white);
-  mgrManualName.setPlaceholder_("例如 微信（留空自动读取）");
-  mgrManualName.layer().setCornerRadius_(12);
-  mgrManualName.setClearButtonMode_(1);
-  mgrManualName.setLeftView_(cls("UIView").alloc().initWithFrame_([0, 0, 12, 42]));
-  mgrManualName.setLeftViewMode_(3);
-  mgrManualName.setDelegate_(mgrHandler);
-  mgrManualBox.addSubview_(mgrManualName);
-
-  const hw = Math.floor((MW - 12) / 2);
-  mgrManualBox.addSubview_(makePillBtn([0, 174, hw, 40], "从剪贴板粘贴", C.pillBg, "cm_pasteBundle:"));
-  mgrManualBox.addSubview_(makePillBtn([hw + 12, 174, hw, 40], "确认添加", C.pillBlue, "cm_confirmAdd:"));
-
-  mgrManualStatus = cls("UILabel").alloc().initWithFrame_([0, 228, MW, 44]);
-  mgrManualStatus.setNumberOfLines_(2);
-  mgrManualStatus.setFont_(cls("UIFont").systemFontOfSize_(12.5));
-  mgrManualStatus.setTextColor_(C.subText);
-  mgrManualBox.addSubview_(mgrManualStatus);
-  cv.addSubview_(mgrManualBox);
-
-  // Reorderable TableView
-  mgrTable = cls("UITableView").alloc().initWithFrame_style_([0, 124, CW, CH - 124], 0);
-  mgrTable.setBackgroundColor_(C.clear);
-  mgrTable.setRowHeight_(56);
-  mgrTable.setDataSource_(mgrHandler);
-  mgrTable.setDelegate_(mgrHandler);
-  cv.addSubview_(mgrTable);
+  // ScrollView holding interactive draggable rows
+  mgrScroll = cls("UIScrollView").alloc().initWithFrame_([0, 126, CW, CH - 126]);
+  mgrScroll.setBackgroundColor_(C.clear);
+  mgrScroll.setAlwaysBounceVertical_(true);
+  cv.addSubview_(mgrScroll);
 
   return true;
 }
@@ -887,16 +961,16 @@ function openManager() {
   if (sc) {
     try { mgrWin.setWindowScene_(sc); } catch (e) {}
   }
-  setManagerMode("main");
+  rebuildManagerRows();
+  setMgrStatus("按住左侧 ≡ 上下拖动排序 · 也可用 ↑↓ 微调 · 亦可在jinsb设置页输入Bundle ID追加", false);
   mgrWin.setHidden_(false);
-  try { mgrWin.makeKeyAndVisible(); } catch (e) {}
-  log("[CornerMenu] manager opened");
+  log("[CornerMenu] manager opened (rows=" + mgrRowViews.length + ")");
 }
 
 function closeManager(showPreview) {
   if (!mgrWin) return;
-  try { mgrWin.endEditing_(true); } catch (e) {}
-  try { mgrWin.resignKeyWindow(); } catch (e) {}
+  dragState = null;
+  try { if (mgrScroll) mgrScroll.setScrollEnabled_(true); } catch (e) {}
   try { mgrWin.setHidden_(true); } catch (e) {}
   log("[CornerMenu] manager closed");
   if (showPreview && win) {
@@ -906,18 +980,19 @@ function closeManager(showPreview) {
 }
 
 function destroyManager() {
-  if (mgrTable) {
-    try { mgrTable.setDataSource_(null); mgrTable.setDelegate_(null); } catch (e) {}
-    mgrTable = null;
+  dragState = null;
+  for (const r of mgrRowViews) {
+    try { r.rowView.removeFromSuperview(); } catch (e) {}
   }
+  mgrRowViews = [];
   if (mgrWin) {
-    try { mgrWin.endEditing_(true); mgrWin.resignKeyWindow(); mgrWin.setHidden_(true); } catch (e) {}
+    try { mgrWin.setHidden_(true); } catch (e) {}
     mgrWin = null;
   }
   mgrCard = null;
-  mgrBackBtn = null; mgrTitleLbl = null; mgrDoneBtn = null;
-  mgrMainBar = null; mgrHintLbl = null;
-  mgrManualBox = null; mgrManualId = null; mgrManualName = null; mgrManualStatus = null;
+  mgrScroll = null;
+  mgrTitleLbl = null;
+  mgrStatusLbl = null;
   iconCache = {};
 }
 
@@ -1800,7 +1875,7 @@ function setup() {
   isEnabled = true;
   loggedGlass = false;
   loggedAnim = false;
-  log("[CornerMenu] ==== setup 0.10 ====");
+  log("[CornerMenu] ==== setup 0.11 ====");
 
   let actionSel = "viewWillAppear:";
   if (typeof newClass === "function") {
@@ -1855,7 +1930,7 @@ function setup() {
   initHaptics();
   buildButtons();
   openMenu(true);
-  log("[CornerMenu] ==== ready 0.10: trigger=" + triggerPos() + " apps=" + userConfig.apps.length + " ====");
+  log("[CornerMenu] ==== ready 0.11: trigger=" + triggerPos() + " apps=" + userConfig.apps.length + " ====");
 }
 
 function teardown() {

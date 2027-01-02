@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.10",
+   "version": "0.11",
    "author": "Evan",
-   "description": "Liquid-glass corner arc menu (0.10: drag-to-reorder all buttons + dynamic unlimited custom apps via clean add/delete manager).",
+   "description": "Liquid-glass corner arc menu (0.11: freeze-free floating reorder & dynamic multi-app panel without UITableView/makeKeyAndVisible).",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.10.json",
-   "sha256": "e3e8b973a7ee852f72428a87316a259d256e3cdf2b1c4cbca69d7222b37a2c0c"
+   "file": "packages/com.evan.cornermenu-0.11.json",
+   "sha256": "7a7032045e53b482010a07061633bcf9e08fd721af74e39662a5ff7bbbc32e6b"
   }
  ]
 }

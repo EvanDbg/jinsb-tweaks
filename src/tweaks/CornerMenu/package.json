@@ -1,14 +1,14 @@
 {
   "id": "com.evan.cornermenu",
   "name": "CornerMenu",
-  "version": "0.10",
+  "version": "0.11",
   "author": "Evan",
-  "description": "Liquid-glass corner arc menu (0.10: drag-to-reorder all buttons + dynamic unlimited custom apps via clean add/delete manager).",
+  "description": "Liquid-glass corner arc menu (0.11: freeze-free floating reorder & dynamic multi-app panel without UITableView/makeKeyAndVisible).",
   "section": "Tweaks",
   "prefs": [
     {
       "kind": "note",
-      "title": "拨动下方「打开按钮排序与应用管理面板」或在弧形菜单中滑到「管理」按钮，即可拖拽排序所有按钮，并动态添加/删除任意数量的自定义应用。"
+      "title": "说明：jinsb设置页仅支持固定控件，排序与动态管理通过浮窗面板完成（0.11已修复卡死）。在下方输入Bundle ID会自动追加到动态列表，拨动开关或在弧形菜单滑到「管理」即可拖动排序与删除。"
     },
     {
       "key": "openManager",
@@ -86,7 +86,7 @@
     },
     {
       "key": "customApp",
-      "title": "手动强制添加App (可逗号填多个，可加=名称)",
+      "title": "追加自定义App (填完自动加入列表，可逗号填多个/加=名称)",
       "kind": "text",
       "default": ""
     },
