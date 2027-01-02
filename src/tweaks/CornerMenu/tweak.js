@@ -1,11 +1,8 @@
-// CornerMenu 0.9 - Liquid-glass corner arc menu, pure JS in SpringBoard.
-// Improvements in 0.9:
-//   - Native SpringBoard Liquid-Glass Button & App Manager panel (opened from arc "管理" button
-//     or jinsb Settings "打开按钮排序与应用管理面板" switch):
+// CornerMenu 0.10 - Liquid-glass corner arc menu, pure JS in SpringBoard.
+// Improvements in 0.10:
+//   - Streamlined native Button & App Manager panel (no installed-app search picker):
 //     1) Drag-to-reorder ALL buttons (built-in actions + dynamic custom apps) with live persistence
-//     2) Searchable installed App Picker (search by Chinese/English name, Pinyin/initials, or Bundle ID)
-//     3) Dynamic unlimited custom apps (add/delete freely, no fixed slot cap)
-//     4) Manual force-add Bundle ID (with optional custom name & 1-tap clipboard paste)
+//     2) Dynamic unlimited custom apps (add/delete freely by Bundle ID, optional name, clipboard paste)
 //   - Persists configuration in SpringBoard NSUserDefaults ("com.evan.cornermenu.config.v1")
 
 const ACTIONS = [
@@ -52,14 +49,8 @@ let lastBtnPrefs = {};
 let mgrWin = null, mgrCard = null, mgrTable = null, mgrHandler = null;
 let mgrBackBtn = null, mgrTitleLbl = null, mgrDoneBtn = null;
 let mgrMainBar = null, mgrHintLbl = null;
-let mgrPickerBar = null, mgrSearchField = null;
-let mgrFilterBtns = [];
 let mgrManualBox = null, mgrManualId = null, mgrManualName = null, mgrManualStatus = null;
-let mgrMode = "main";        // "main" | "picker" | "manual"
-let mgrFilterTab = "all";    // "all" | "user" | "system"
-let mgrSearchQuery = "";
-let installedApps = null;    // cached installed app records
-let filteredApps = [];       // filtered installed apps for picker table
+let mgrMode = "main";        // "main" | "add"
 let iconCache = {};          // bundleId -> UIImage
 
 // Retained UIColor palette (prevents temporary UIColor autorelease before CGColor use)
@@ -543,12 +534,6 @@ function removeDynamicApp(bundleId) {
   return true;
 }
 
-function hasDynamicApp(bundleId) {
-  if (!userConfig || !bundleId) return false;
-  const lower = String(bundleId).toLowerCase();
-  return userConfig.apps.some(a => a.bundle.toLowerCase() === lower);
-}
-
 function enabledButtons() {
   if (!userConfig) loadConfig();
   let orderedIds = userConfig.order.slice();
@@ -577,116 +562,7 @@ function enabledButtons() {
   return list.length ? list : [ACTION_MAP.home, ACTION_MAP.manage];
 }
 
-// ---------- Installed App Discovery & Search (Name / Pinyin / Bundle ID) ----------
-function toPinyinKeys(text) {
-  if (!text) return { full: "", initials: "" };
-  try {
-    const ns = cls("NSString").stringWithString_(String(text));
-    if (ns && ns.respondsToSelector_("stringByApplyingTransform:reverse:")) {
-      const latin = ns.stringByApplyingTransform_reverse_("Any-Latin; Latin-ASCII", false);
-      if (latin) {
-        const cleaned = String(latin).toLowerCase().replace(/[^a-z0-9\s]+/g, " ").trim();
-        const words = cleaned.split(/\s+/).filter(Boolean);
-        return {
-          full: words.join(""),
-          initials: words.map(w => w[0]).join(""),
-        };
-      }
-    }
-  } catch (e) {}
-  return { full: "", initials: "" };
-}
-
-function loadInstalledApps() {
-  const list = [];
-  const seen = {};
-
-  function pushApp(bundleId, displayName, isSystem) {
-    if (!bundleId) return;
-    const bid = String(bundleId).trim();
-    if (!bid || bid === "com.apple.springboard") return;
-    const lower = bid.toLowerCase();
-    if (seen[lower]) return;
-    const name = displayName ? String(displayName).trim() : "";
-    if (!name) return;
-    seen[lower] = true;
-    const py = toPinyinKeys(name);
-    list.push({
-      bundle: bid,
-      name,
-      isSystem: !!isSystem,
-      searchHaystack: (name + " " + bid + " " + py.full + " " + py.initials).toLowerCase(),
-      sortKey: (py.full || name).toLowerCase(),
-    });
-  }
-
-  // 1) Primary: SBApplicationController.allApplications
-  try {
-    const ac = cls("SBApplicationController").sharedInstance();
-    if (ac && ac.respondsToSelector_("allApplications")) {
-      for (const app of toJSArray(ac.allApplications())) {
-        try {
-          if (app.respondsToSelector_("isInternalApplication") && app.isInternalApplication()) continue;
-          const bid = app.respondsToSelector_("bundleIdentifier") ? app.bundleIdentifier() : null;
-          const dn  = app.respondsToSelector_("displayName") ? app.displayName() : null;
-          let isSys = bid ? String(bid).startsWith("com.apple.") : false;
-          if (app.respondsToSelector_("isSystemApplication")) {
-            isSys = !!app.isSystemApplication();
-          }
-          pushApp(bid, dn, isSys);
-        } catch (e) {}
-      }
-    }
-  } catch (e) {
-    log("[CornerMenu] allApplications err: " + e);
-  }
-
-  // 2) Fallback / Supplement: LSApplicationWorkspace.allInstalledApplications
-  if (list.length < 5) {
-    try {
-      const ws = cls("LSApplicationWorkspace").defaultWorkspace();
-      if (ws && ws.respondsToSelector_("allInstalledApplications")) {
-        for (const proxy of toJSArray(ws.allInstalledApplications())) {
-          try {
-            const bid = proxy.respondsToSelector_("applicationIdentifier")
-              ? proxy.applicationIdentifier()
-              : (proxy.respondsToSelector_("bundleIdentifier") ? proxy.bundleIdentifier() : null);
-            const name = proxy.respondsToSelector_("localizedName") ? proxy.localizedName() : null;
-            let isSys = bid ? String(bid).startsWith("com.apple.") : false;
-            if (proxy.respondsToSelector_("applicationType")) {
-              isSys = String(proxy.applicationType()) === "System";
-            }
-            pushApp(bid, name, isSys);
-          } catch (e) {}
-        }
-      }
-    } catch (e) {
-      log("[CornerMenu] allInstalledApplications err: " + e);
-    }
-  }
-
-  // User/Third-party apps first, then Apple System apps; alphabetical within each group
-  list.sort((a, b) => {
-    if (a.isSystem !== b.isSystem) return a.isSystem ? 1 : -1;
-    return a.sortKey < b.sortKey ? -1 : (a.sortKey > b.sortKey ? 1 : 0);
-  });
-
-  installedApps = list;
-  log("[CornerMenu] loaded installed apps: " + list.length);
-  return list;
-}
-
-function refreshFilteredApps() {
-  if (!installedApps) loadInstalledApps();
-  const q = (mgrSearchQuery || "").trim().toLowerCase();
-  filteredApps = installedApps.filter(app => {
-    if (mgrFilterTab === "user" && app.isSystem) return false;
-    if (mgrFilterTab === "system" && !app.isSystem) return false;
-    if (!q) return true;
-    return app.searchHaystack.indexOf(q) !== -1;
-  });
-}
-
+// ---------- App Icon Cache ----------
 function getAppIcon(bundleId) {
   if (!bundleId) return null;
   if (iconCache[bundleId] !== undefined) return iconCache[bundleId];
@@ -698,7 +574,7 @@ function getAppIcon(bundleId) {
   return iconCache[bundleId];
 }
 
-// ---------- Native Visual Manager UI (Reorder + Search Picker + Manual Force-Add) ----------
+// ---------- Native Visual Manager UI (Reorder + Dynamic Add/Delete Apps) ----------
 function makePillBtn(frame, title, bgColor, actionSel) {
   const C = initColors();
   const b = cls("UIButton").buttonWithType_(1);
@@ -715,14 +591,6 @@ function makePillBtn(frame, title, bgColor, actionSel) {
   return b;
 }
 
-function updateFilterBtnStyles() {
-  const C = initColors();
-  const tabs = ["all", "user", "system"];
-  for (let i = 0; i < mgrFilterBtns.length; i++) {
-    mgrFilterBtns[i].setBackgroundColor_(mgrFilterTab === tabs[i] ? C.pillActive : C.pillBg);
-  }
-}
-
 function setManagerMode(mode) {
   mgrMode = mode;
   if (!mgrCard) return;
@@ -731,16 +599,14 @@ function setManagerMode(mode) {
   const CW = device.width - 28;
   const CH = device.height - 110;
 
-  const isMain   = mode === "main";
-  const isPicker = mode === "picker";
-  const isManual = mode === "manual";
+  const isMain = mode === "main";
+  const isAdd  = mode === "add";
 
   mgrBackBtn.setHidden_(isMain);
   mgrMainBar.setHidden_(!isMain);
   mgrHintLbl.setHidden_(!isMain);
-  mgrPickerBar.setHidden_(!isPicker);
-  mgrManualBox.setHidden_(!isManual);
-  mgrTable.setHidden_(isManual);
+  mgrManualBox.setHidden_(!isAdd);
+  mgrTable.setHidden_(isAdd);
 
   if (isMain) {
     mgrTitleLbl.setText_("按钮排序与管理 (" + userConfig.order.length + ")");
@@ -748,21 +614,10 @@ function setManagerMode(mode) {
     mgrTable.setEditing_(true);
     mgrTable.setAllowsSelectionDuringEditing_(true);
     mgrTable.reloadData();
-  } else if (isPicker) {
-    mgrSearchQuery = "";
-    try { mgrSearchField.setText_(""); } catch (e) {}
-    mgrFilterTab = "all";
-    updateFilterBtnStyles();
-    if (!installedApps) loadInstalledApps();
-    refreshFilteredApps();
-    mgrTitleLbl.setText_("搜索添加应用 (" + filteredApps.length + ")");
-    mgrTable.setFrame_([0, 146, CW, CH - 146]);
-    mgrTable.setEditing_(false);
-    mgrTable.reloadData();
-  } else if (isManual) {
-    mgrTitleLbl.setText_("手动强制添加应用");
+  } else if (isAdd) {
+    mgrTitleLbl.setText_("添加自定义应用");
     try { mgrManualId.setText_(""); mgrManualName.setText_(""); } catch (e) {}
-    mgrManualStatus.setText_("可填写任意 Bundle ID（即使未在列表中也能强制添加）");
+    mgrManualStatus.setText_("可动态添加任意多个应用；支持逗号一次填写多个 Bundle ID");
     mgrManualStatus.setTextColor_(initColors().subText);
   }
 }
@@ -776,8 +631,7 @@ function ensureManagerHandler() {
   const MgrCls = newClass("CornerMenuManagerDelegate", "NSObject", {
     "cm_close:": ["v24@0:8@16", () => closeManager(true)],
     "cm_back:": ["v24@0:8@16", () => setManagerMode("main")],
-    "cm_openPicker:": ["v24@0:8@16", () => setManagerMode("picker")],
-    "cm_openManual:": ["v24@0:8@16", () => setManagerMode("manual")],
+    "cm_openAdd:": ["v24@0:8@16", () => setManagerMode("add")],
     "cm_resetOrder:": ["v24@0:8@16", () => {
       userConfig.order = defaultOrder();
       userConfig = normalizeConfig(userConfig);
@@ -785,27 +639,6 @@ function ensureManagerHandler() {
       if (win) buildButtons();
       hapticSelect();
       setManagerMode("main");
-    }],
-    "cm_filterAll:": ["v24@0:8@16", () => {
-      mgrFilterTab = "all"; updateFilterBtnStyles(); refreshFilteredApps();
-      mgrTitleLbl.setText_("搜索添加应用 (" + filteredApps.length + ")");
-      mgrTable.reloadData();
-    }],
-    "cm_filterUser:": ["v24@0:8@16", () => {
-      mgrFilterTab = "user"; updateFilterBtnStyles(); refreshFilteredApps();
-      mgrTitleLbl.setText_("搜索添加应用 (" + filteredApps.length + ")");
-      mgrTable.reloadData();
-    }],
-    "cm_filterSys:": ["v24@0:8@16", () => {
-      mgrFilterTab = "system"; updateFilterBtnStyles(); refreshFilteredApps();
-      mgrTitleLbl.setText_("搜索添加应用 (" + filteredApps.length + ")");
-      mgrTable.reloadData();
-    }],
-    "cm_searchChanged:": ["v24@0:8@16", (self, orig, tf) => {
-      try { mgrSearchQuery = String(tf.text() || ""); } catch (e) { mgrSearchQuery = ""; }
-      refreshFilteredApps();
-      mgrTitleLbl.setText_("搜索添加应用 (" + filteredApps.length + ")");
-      mgrTable.reloadData();
     }],
     "cm_pasteBundle:": ["v24@0:8@16", () => {
       try {
@@ -822,7 +655,7 @@ function ensureManagerHandler() {
         mgrManualStatus.setText_("读取剪贴板失败: " + e);
       }
     }],
-    "cm_confirmManual:": ["v24@0:8@16", () => {
+    "cm_confirmAdd:": ["v24@0:8@16", () => {
       let bid = "", cname = "";
       try { bid = String(mgrManualId.text() || "").trim(); } catch (e) {}
       try { cname = String(mgrManualName.text() || "").trim(); } catch (e) {}
@@ -830,7 +663,6 @@ function ensureManagerHandler() {
         mgrManualStatus.setText_("请输入 Bundle ID（例如 com.tencent.xin）");
         return;
       }
-      // Support pasting comma-separated multiple IDs into manual input too
       const entries = parseAppEntriesText(cname ? (bid + "=" + cname) : bid);
       for (const e of entries) addDynamicApp(e.bundle, e.name);
       hapticConfirm();
@@ -842,79 +674,56 @@ function ensureManagerHandler() {
     }],
     "numberOfSectionsInTableView:": ["q24@0:8@16", () => 1],
     "tableView:numberOfRowsInSection:": ["q32@0:8@16q24", () => {
-      if (mgrMode === "picker") return filteredApps.length;
       return userConfig ? userConfig.order.length : 0;
     }],
     "tableView:cellForRowAtIndexPath:": ["@32@0:8@16@24", (self, orig, tv, ip) => {
       const C = initColors();
       const row = Number(ip.row());
-      const reuse = mgrMode === "picker" ? "cm_pick" : "cm_main";
+      const reuse = "cm_main";
       let cell = tv.dequeueReusableCellWithIdentifier_(reuse);
       if (!cell) {
         cell = cls("UITableViewCell").alloc().initWithStyle_reuseIdentifier_(3, reuse);
         cell.setBackgroundColor_(C.clear);
         cell.textLabel().setTextColor_(C.white);
         cell.textLabel().setFont_(cls("UIFont").systemFontOfSize_weight_(15, 0.23));
-        cell.detailTextLabel().setTextColor_(C.subText);
         cell.detailTextLabel().setFont_(cls("UIFont").systemFontOfSize_(12));
         cell.setSelectionStyle_(1);
       }
 
+      const id = userConfig.order[row];
+      const def = getButtonDef(id);
+      if (!def) return cell;
+      const vis = isButtonVisible(id);
+      cell.textLabel().setText_("#" + (row + 1) + "  " + def.name);
+      const subPrefix = def.bundle ? def.bundle : "内置功能";
+      cell.detailTextLabel().setText_(subPrefix + (vis ? " · ✓ 显示中" : " · ○ 已隐藏"));
+      cell.detailTextLabel().setTextColor_(vis ? C.greenText : C.hintText);
+      cell.setAccessoryType_(0);
+
       const iv = cell.imageView();
-      if (mgrMode === "picker") {
-        const app = filteredApps[row];
-        if (!app) return cell;
-        const added = hasDynamicApp(app.bundle);
-        cell.textLabel().setText_(app.name);
-        cell.detailTextLabel().setText_(app.bundle + (app.isSystem ? "  [系统]" : "  [第三方]"));
-        cell.setAccessoryType_(added ? 3 : 0); // Checkmark when added
-        const img = getAppIcon(app.bundle) || cls("UIImage").systemImageNamed_("app.fill");
+      if (def.bundle) {
+        const img = getAppIcon(def.bundle) || cls("UIImage").systemImageNamed_("app.fill");
         iv.setImage_(img);
-        iv.setTintColor_(C.white);
         iv.layer().setCornerRadius_(8);
         iv.setClipsToBounds_(true);
       } else {
-        const id = userConfig.order[row];
-        const def = getButtonDef(id);
-        if (!def) return cell;
-        const vis = isButtonVisible(id);
-        cell.textLabel().setText_("#" + (row + 1) + "  " + def.name);
-        const subPrefix = def.bundle ? def.bundle : "内置功能";
-        cell.detailTextLabel().setText_(subPrefix + (vis ? " · ✓ 显示中" : " · ○ 已隐藏"));
-        cell.detailTextLabel().setTextColor_(vis ? C.greenText : C.hintText);
-        cell.setAccessoryType_(0);
-        if (def.bundle) {
-          const img = getAppIcon(def.bundle) || cls("UIImage").systemImageNamed_("app.fill");
-          iv.setImage_(img);
-          iv.layer().setCornerRadius_(8);
-          iv.setClipsToBounds_(true);
-        } else {
-          iv.setImage_(cls("UIImage").systemImageNamed_(def.symbol));
-          iv.setTintColor_(C.white);
-          iv.layer().setCornerRadius_(0);
-        }
+        iv.setImage_(cls("UIImage").systemImageNamed_(def.symbol));
+        iv.setTintColor_(C.white);
+        iv.layer().setCornerRadius_(0);
       }
       return cell;
     }],
     "tableView:didSelectRowAtIndexPath:": ["v32@0:8@16@24", (self, orig, tv, ip) => {
       const row = Number(ip.row());
       try { tv.deselectRowAtIndexPath_animated_(ip, true); } catch (e) {}
-      if (mgrMode === "picker") {
-        const app = filteredApps[row];
-        if (!app) return;
-        if (hasDynamicApp(app.bundle)) removeDynamicApp(app.bundle);
-        else addDynamicApp(app.bundle, app.name);
-        hapticSelect();
-        tv.reloadData();
-      } else if (mgrMode === "main") {
-        const id = userConfig.order[row];
-        if (!id) return;
-        userConfig.hidden[id] = isButtonVisible(id); // toggle
-        saveConfig();
-        if (win) buildButtons();
-        hapticSelect();
-        tv.reloadData();
-      }
+      if (mgrMode !== "main") return;
+      const id = userConfig.order[row];
+      if (!id) return;
+      userConfig.hidden[id] = isButtonVisible(id);
+      saveConfig();
+      if (win) buildButtons();
+      hapticSelect();
+      tv.reloadData();
     }],
     "tableView:canEditRowAtIndexPath:": ["B32@0:8@16@24", () => mgrMode === "main"],
     "tableView:canMoveRowAtIndexPath:": ["B32@0:8@16@24", () => mgrMode === "main"],
@@ -922,7 +731,7 @@ function ensureManagerHandler() {
     "tableView:editingStyleForRowAtIndexPath:": ["q32@0:8@16@24", (self, orig, tv, ip) => {
       if (mgrMode !== "main") return 0;
       const id = userConfig.order[Number(ip.row())];
-      return (id && id.startsWith("app:")) ? 1 : 0; // Delete only for dynamic custom apps
+      return (id && id.startsWith("app:")) ? 1 : 0;
     }],
     "tableView:commitEditingStyle:forRowAtIndexPath:": ["v40@0:8@16q24@32", (self, orig, tv, style, ip) => {
       if (mgrMode !== "main" || Number(style) !== 1) return;
@@ -943,7 +752,6 @@ function ensureManagerHandler() {
       saveConfig();
       if (win) buildButtons();
       hapticSelect();
-      // Refresh index numbers (#1, #2...) cleanly on next tick
       after(0.05, () => { if (mgrTable && mgrMode === "main") mgrTable.reloadData(); });
     }],
   });
@@ -967,10 +775,9 @@ function buildManagerWindow() {
   mgrWin.setBackgroundColor_(C.dimBackdrop);
   mgrWin.setRootViewController_(cls("UIViewController").alloc().init());
 
-  // Glass modal card
   let cardFx = null;
   try {
-    cardFx = cls("UIBlurEffect").effectWithStyle_(18); // systemMaterialDark
+    cardFx = cls("UIBlurEffect").effectWithStyle_(18);
   } catch (e) {
     cardFx = cls("UIBlurEffect").effectWithStyle_(2);
   }
@@ -997,57 +804,26 @@ function buildManagerWindow() {
   mgrDoneBtn = makePillBtn([CW - 76, 13, 62, 30], "完成", C.pillBlue, "cm_close:");
   cv.addSubview_(mgrDoneBtn);
 
-  // Main View action bar
+  // Main View action bar (2 clean pills: + 添加应用 & 重置顺序)
   mgrMainBar = cls("UIView").alloc().initWithFrame_([14, 56, CW - 28, 38]);
-  const bw = Math.floor((CW - 28 - 16) / 3);
-  mgrMainBar.addSubview_(makePillBtn([0, 2, bw, 34], "+ 搜索应用", C.pillBlue, "cm_openPicker:"));
-  mgrMainBar.addSubview_(makePillBtn([bw + 8, 2, bw, 34], "手动输入ID", C.pillBg, "cm_openManual:"));
-  mgrMainBar.addSubview_(makePillBtn([(bw + 8) * 2, 2, bw, 34], "重置顺序", C.pillBg, "cm_resetOrder:"));
+  const addW = Math.floor((CW - 28 - 10) * 0.62);
+  const rstW = (CW - 28 - 10) - addW;
+  mgrMainBar.addSubview_(makePillBtn([0, 2, addW, 34], "+ 添加应用（可加多个）", C.pillBlue, "cm_openAdd:"));
+  mgrMainBar.addSubview_(makePillBtn([addW + 10, 2, rstW, 34], "重置顺序", C.pillBg, "cm_resetOrder:"));
   cv.addSubview_(mgrMainBar);
 
   mgrHintLbl = cls("UILabel").alloc().initWithFrame_([14, 98, CW - 28, 22]);
-  mgrHintLbl.setText_("按住右侧 ≡ 拖动排序 · 点行切换显隐 · 自定义App可删除");
+  mgrHintLbl.setText_("按住右侧 ≡ 拖动排序 · 点行切换显隐 · 自定义App点红圈删除");
   mgrHintLbl.setTextAlignment_(1);
   mgrHintLbl.setFont_(cls("UIFont").systemFontOfSize_(11.5));
   mgrHintLbl.setTextColor_(C.hintText);
   cv.addSubview_(mgrHintLbl);
 
-  // Picker View search & filter bar
-  mgrPickerBar = cls("UIView").alloc().initWithFrame_([14, 56, CW - 28, 86]);
-  mgrSearchField = cls("UITextField").alloc().initWithFrame_([0, 0, CW - 28, 38]);
-  mgrSearchField.setBackgroundColor_(C.fieldBg);
-  mgrSearchField.setTextColor_(C.white);
-  mgrSearchField.setPlaceholder_("搜索应用名 / 拼音首字母 / Bundle ID...");
-  mgrSearchField.setFont_(cls("UIFont").systemFontOfSize_(14));
-  mgrSearchField.layer().setCornerRadius_(12);
-  mgrSearchField.setClipsToBounds_(true);
-  mgrSearchField.setClearButtonMode_(1);
-  mgrSearchField.setReturnKeyType_(6); // Search
-  mgrSearchField.setAutocorrectionType_(1);
-  mgrSearchField.setAutocapitalizationType_(0);
-  mgrSearchField.setLeftView_(cls("UIView").alloc().initWithFrame_([0, 0, 12, 38]));
-  mgrSearchField.setLeftViewMode_(3); // Always
-  mgrSearchField.setDelegate_(mgrHandler);
-  mgrSearchField.addTarget_action_forControlEvents_(mgrHandler, "cm_searchChanged:", 131072);
-  mgrPickerBar.addSubview_(mgrSearchField);
-
-  const fw = Math.floor((CW - 28 - 24) / 4);
-  const bAll  = makePillBtn([0, 48, fw, 32], "全部", C.pillActive, "cm_filterAll:");
-  const bUser = makePillBtn([fw + 8, 48, fw, 32], "第三方", C.pillBg, "cm_filterUser:");
-  const bSys  = makePillBtn([(fw + 8) * 2, 48, fw, 32], "系统", C.pillBg, "cm_filterSys:");
-  const bMan  = makePillBtn([(fw + 8) * 3, 48, fw, 32], "手动输入", C.pillBg, "cm_openManual:");
-  mgrFilterBtns = [bAll, bUser, bSys];
-  mgrPickerBar.addSubview_(bAll);
-  mgrPickerBar.addSubview_(bUser);
-  mgrPickerBar.addSubview_(bSys);
-  mgrPickerBar.addSubview_(bMan);
-  cv.addSubview_(mgrPickerBar);
-
-  // Manual Force-Add form
+  // Dynamic Add App form
   mgrManualBox = cls("UIView").alloc().initWithFrame_([18, 66, CW - 36, CH - 80]);
   const MW = CW - 36;
   const lbl1 = cls("UILabel").alloc().initWithFrame_([0, 4, MW, 22]);
-  lbl1.setText_("应用 Bundle ID（必填，可逗号填多个）");
+  lbl1.setText_("应用 Bundle ID（必填，可逗号一次填多个）");
   lbl1.setTextColor_(C.white);
   lbl1.setFont_(cls("UIFont").systemFontOfSize_weight_(13.5, 0.23));
   mgrManualBox.addSubview_(lbl1);
@@ -1084,7 +860,7 @@ function buildManagerWindow() {
 
   const hw = Math.floor((MW - 12) / 2);
   mgrManualBox.addSubview_(makePillBtn([0, 174, hw, 40], "从剪贴板粘贴", C.pillBg, "cm_pasteBundle:"));
-  mgrManualBox.addSubview_(makePillBtn([hw + 12, 174, hw, 40], "强制添加", C.pillBlue, "cm_confirmManual:"));
+  mgrManualBox.addSubview_(makePillBtn([hw + 12, 174, hw, 40], "确认添加", C.pillBlue, "cm_confirmAdd:"));
 
   mgrManualStatus = cls("UILabel").alloc().initWithFrame_([0, 228, MW, 44]);
   mgrManualStatus.setNumberOfLines_(2);
@@ -1093,7 +869,7 @@ function buildManagerWindow() {
   mgrManualBox.addSubview_(mgrManualStatus);
   cv.addSubview_(mgrManualBox);
 
-  // Shared TableView (main reorder + picker search)
+  // Reorderable TableView
   mgrTable = cls("UITableView").alloc().initWithFrame_style_([0, 124, CW, CH - 124], 0);
   mgrTable.setBackgroundColor_(C.clear);
   mgrTable.setRowHeight_(56);
@@ -1111,7 +887,6 @@ function openManager() {
   if (sc) {
     try { mgrWin.setWindowScene_(sc); } catch (e) {}
   }
-  installedApps = null; // refresh installed apps list on open
   setManagerMode("main");
   mgrWin.setHidden_(false);
   try { mgrWin.makeKeyAndVisible(); } catch (e) {}
@@ -1142,9 +917,8 @@ function destroyManager() {
   mgrCard = null;
   mgrBackBtn = null; mgrTitleLbl = null; mgrDoneBtn = null;
   mgrMainBar = null; mgrHintLbl = null;
-  mgrPickerBar = null; mgrSearchField = null; mgrFilterBtns = [];
   mgrManualBox = null; mgrManualId = null; mgrManualName = null; mgrManualStatus = null;
-  installedApps = null; filteredApps = []; iconCache = {};
+  iconCache = {};
 }
 
 // ---------- Actions (iOS 27 Safe Implementations) ----------
@@ -2026,7 +1800,7 @@ function setup() {
   isEnabled = true;
   loggedGlass = false;
   loggedAnim = false;
-  log("[CornerMenu] ==== setup 0.9 ====");
+  log("[CornerMenu] ==== setup 0.10 ====");
 
   let actionSel = "viewWillAppear:";
   if (typeof newClass === "function") {
@@ -2081,7 +1855,7 @@ function setup() {
   initHaptics();
   buildButtons();
   openMenu(true);
-  log("[CornerMenu] ==== ready 0.9: trigger=" + triggerPos() + " apps=" + userConfig.apps.length + " ====");
+  log("[CornerMenu] ==== ready 0.10: trigger=" + triggerPos() + " apps=" + userConfig.apps.length + " ====");
 }
 
 function teardown() {

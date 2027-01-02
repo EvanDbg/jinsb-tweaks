@@ -22,7 +22,7 @@
 - 源里三个插件：
   - **ArcProbe 1.1**：只读探查（类/selector 存活），已完成使命，可留作诊断
   - **ArcTest 0.2**：JS 可行性原型，已证明全链通，可留作参考
-  - **CornerMenu 0.9**：正式版当前版本（原生 SpringBoard 液态玻璃管理面板：全按钮拖拽排序 + 按中文名/拼音首字母/Bundle ID 搜索已安装应用 + 无限动态增删自定义 App + 手动强制输入/剪贴板粘贴 + `NSUserDefaults` 持久化），
+  - **CornerMenu 0.10**：正式版当前版本（原生 SpringBoard 管理面板：全按钮拖拽排序 + 无限动态增删自定义 App / 剪贴板粘贴 + `NSUserDefaults` 持久化，已按用户要求精简掉应用搜索选择器），
     触发位置可选右下角/下方右侧/右侧全边、退出按钮作为 90°→0° 同心圆弧精确圆心、
     进程内直启 App 秒开、CoreAnimation 动画、UIGlassEffect 正常/选中/退出态、三段触觉反馈
 

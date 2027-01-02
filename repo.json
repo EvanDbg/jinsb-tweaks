@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.9",
+   "version": "0.10",
    "author": "Evan",
-   "description": "Liquid-glass corner arc menu (0.9: drag-to-reorder all buttons + searchable installed app picker + dynamic unlimited custom apps + manual force-add).",
+   "description": "Liquid-glass corner arc menu (0.10: drag-to-reorder all buttons + dynamic unlimited custom apps via clean add/delete manager).",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.9.json",
-   "sha256": "c15349e70c0c85d3fcbbf8abf7b34b84b2d8ed3e32d27060d9177bfc33d2228c"
+   "file": "packages/com.evan.cornermenu-0.10.json",
+   "sha256": "e3e8b973a7ee852f72428a87316a259d256e3cdf2b1c4cbca69d7222b37a2c0c"
   }
  ]
 }
