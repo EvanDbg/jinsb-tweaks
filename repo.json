@@ -25,12 +25,12 @@
   {
    "id": "com.evan.cornermenu",
    "name": "CornerMenu",
-   "version": "0.8",
+   "version": "0.9",
    "author": "Evan",
-   "description": "Liquid-glass corner arc menu (0.8: bottom-right/lower-right trigger zone + fix CC crash, ringer, home, NC, prevapp).",
+   "description": "Liquid-glass corner arc menu (0.9: drag-to-reorder all buttons + searchable installed app picker + dynamic unlimited custom apps + manual force-add).",
    "section": "Tweaks",
-   "file": "packages/com.evan.cornermenu-0.8.json",
-   "sha256": "64bad55dfcdda838cbe5970c1014175e66d754464f06c26566d9b786a3d04b0b"
+   "file": "packages/com.evan.cornermenu-0.9.json",
+   "sha256": "c15349e70c0c85d3fcbbf8abf7b34b84b2d8ed3e32d27060d9177bfc33d2228c"
   }
  ]
 }

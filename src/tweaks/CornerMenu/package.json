@@ -1,14 +1,20 @@
 {
   "id": "com.evan.cornermenu",
   "name": "CornerMenu",
-  "version": "0.8",
+  "version": "0.9",
   "author": "Evan",
-  "description": "Liquid-glass corner arc menu (0.8: bottom-right/lower-right trigger zone + fix CC crash, ringer, home, NC, prevapp).",
+  "description": "Liquid-glass corner arc menu (0.9: drag-to-reorder all buttons + searchable installed app picker + dynamic unlimited custom apps + manual force-add).",
   "section": "Tweaks",
   "prefs": [
     {
       "kind": "note",
-      "title": "从右边缘靠下往左滑展开弧形菜单，拖到按钮松手触发；在起始位置的「退出」按钮激活后松手即可退出。自定义App支持填 Bundle ID（可加 =名称，或用逗号填多个）。"
+      "title": "拨动下方「打开排序与应用管理面板」或在弧形菜单中滑到「管理」按钮，即可拖拽排序所有按钮、按名称搜索添加任意数量应用，或手动强制填写 Bundle ID。"
+    },
+    {
+      "key": "openManager",
+      "title": "打开按钮排序与应用管理面板（拨动即开）",
+      "kind": "switch",
+      "default": false
     },
     {
       "key": "triggerPos",
@@ -80,31 +86,13 @@
     },
     {
       "key": "customApp",
-      "title": "自定义App 1 (Bundle ID)",
+      "title": "手动强制添加App (可逗号填多个，可加=名称)",
       "kind": "text",
       "default": ""
     },
     {
-      "key": "customApp2",
-      "title": "自定义App 2",
-      "kind": "text",
-      "default": ""
-    },
-    {
-      "key": "customApp3",
-      "title": "自定义App 3",
-      "kind": "text",
-      "default": ""
-    },
-    {
-      "key": "customApp4",
-      "title": "自定义App 4",
-      "kind": "text",
-      "default": ""
-    },
-    {
-      "key": "customApp5",
-      "title": "自定义App 5",
+      "key": "buttonOrder",
+      "title": "手动顺序覆盖 (留空则使用面板拖拽排序)",
       "kind": "text",
       "default": ""
     },
@@ -165,6 +153,12 @@
     {
       "key": "btn_ringer",
       "title": "显示：静音",
+      "kind": "switch",
+      "default": true
+    },
+    {
+      "key": "btn_manage",
+      "title": "显示：管理（打开排序/搜应用面板）",
       "kind": "switch",
       "default": true
     },
