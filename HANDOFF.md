@@ -20,7 +20,7 @@
 - 仓库：https://github.com/EvanDbg/jinsb-tweaks （公开，main 分支，GitHub Pages 已开）
 - 源地址（jinsb → Sources 添加）：https://evandbg.github.io/jinsb-tweaks/
 - 源里三个插件：
-  - **ArcProbe 1.1**：只读探查（类/selector 存活），已完成使命，可留作诊断
+  - **ArcProbe 1.2**：只读探查第三轮（状态栏回顶 `UIStatusBarTapAction`/`FBSceneManager`/`SBStatusBarTapManager`、`activeDisplayWindowScene`、Home/控制中心/通知/上个App 活体只读诊断）
   - **ArcTest 0.2**：JS 可行性原型，已证明全链通，可留作参考
   - **CornerMenu 0.11**：正式版当前版本（彻底修复 0.10 管理弹窗卡死：复用 ClipLog 的 level 1101 无 rootVC 无 makeKeyAndVisible 卡片浮窗 + 纯 `UIScrollView` 左侧 `≡` 手柄拖动排序 + `↑↓` 微调 + 剪贴板粘贴/jinsb设置页自动追加无限动态 App），
     触发位置可选右下角/下方右侧/右侧全边、退出按钮作为 90°→0° 同心圆弧精确圆心、

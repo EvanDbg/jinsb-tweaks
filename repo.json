@@ -5,12 +5,12 @@
   {
    "id": "com.evan.arcprobe",
    "name": "ArcProbe",
-   "version": "1.1",
+   "version": "1.2",
    "author": "Evan",
-   "description": "Read-only round 2: switcher successor, Siri, app launch/icon, gesture registration on this iOS. Results in the log.",
+   "description": "Read-only round 3: status-bar scroll-to-top (UIStatusBarTapAction/FBSceneManager), activeDisplayWindowScene, Home, Control Center, Notification Center, and PrevApp diagnostics.",
    "section": "Diagnostics",
-   "file": "packages/com.evan.arcprobe-1.1.json",
-   "sha256": "3aceaafda23c38bfab5c2bfa42a934405f3cdf3b3c3c5a3d262398315c547e3e"
+   "file": "packages/com.evan.arcprobe-1.2.json",
+   "sha256": "6d125ba28a27df22fc49066b71c685032722063dd689b326f44fc7fb2f7375f3"
   },
   {
    "id": "com.evan.arctest",

@@ -1,1 +1,14 @@
-{"author": "Evan", "description": "Read-only round 2: switcher successor, Siri, app launch/icon, gesture registration on this iOS. Results in the log.", "id": "com.evan.arcprobe", "name": "ArcProbe", "prefs": [{"kind": "note", "title": "Enable, tap Inject, then copy the [ArcProbe] lines from the Log tab."}], "section": "Diagnostics", "version": "1.1"}
+{
+  "author": "Evan",
+  "description": "Read-only round 3: status-bar scroll-to-top (UIStatusBarTapAction/FBSceneManager), activeDisplayWindowScene, Home, Control Center, Notification Center, and PrevApp diagnostics.",
+  "id": "com.evan.arcprobe",
+  "name": "ArcProbe",
+  "prefs": [
+    {
+      "kind": "note",
+      "title": "只读探查 1.2（不改任何状态）：开启开关后点注入，到日志页复制或导出所有 [ArcProbe] 行发回即可。"
+    }
+  ],
+  "section": "Diagnostics",
+  "version": "1.2"
+}
